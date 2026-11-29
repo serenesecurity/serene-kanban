@@ -2886,11 +2886,14 @@ function renderInventory(inOrdersTab) {
   const prepped = items.filter(i => i.preppedDate).length;
   const notPrepped = items.filter(i => !i.preppedDate).length;
 
-  // Group by item type: code + description + colour
+  // Not Prepped: group by description only so all colours of a product type batch together.
+  // All/Prepped: group by code + description + colour (original behaviour).
   const byType = new Map();
   for (const item of filtered) {
-    const key = `${(item.code || '').toLowerCase()}|${item.description.toLowerCase()}|${(item.colour || '').toLowerCase()}`;
-    if (!byType.has(key)) byType.set(key, { code: item.code, description: item.description, colour: item.colour, items: [] });
+    const key = inventoryFilter === 'not-prepped'
+      ? `${(item.code || '').toLowerCase()}|${item.description.toLowerCase()}`
+      : `${(item.code || '').toLowerCase()}|${item.description.toLowerCase()}|${(item.colour || '').toLowerCase()}`;
+    if (!byType.has(key)) byType.set(key, { code: item.code, description: item.description, colour: inventoryFilter !== 'not-prepped' ? item.colour : null, items: [] });
     byType.get(key).items.push(item);
   }
 
@@ -2941,6 +2944,7 @@ function renderInventory(inOrdersTab) {
         html += `<a href="https://go.servicem8.com/job/${item.jobId}" target="_blank" class="orders-job-link" style="font-size:.95rem;font-weight:600;">#${esc(item.jobId)}</a>`;
         if (item.clientName) html += `<span class="inv-client-name">${esc(item.clientName)}</span>`;
         if (item.qty && item.qty > 1) html += `<span class="orders-item-qty">×${item.qty}</span>`;
+        if (inventoryFilter === 'not-prepped' && item.colour) html += `<span class="orders-item-colour">${esc(item.colour)}</span>`;
         html += '</div>';
         html += '<div class="orders-item-actions">';
         if (item.inStock) {
