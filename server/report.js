@@ -1,21 +1,85 @@
-// Weekly KPI report.
-// The Monday refresh (Claude, via Make.com) posts the week's data here with the API key.
+// Performance report.
+// Live from ServiceM8 (every board sync): revenue invoiced by day, units sold by day.
+// Weekly from the Monday refresh (Claude, via Make.com): product orders, Kanban parts costs.
 // David's own prices for estimated or unpriced items are saved separately and applied on the page.
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+
+export const UNIT_TYPES = ['Security & barrier doors', 'Insect doors', 'Security & barrier windows', 'Insect windows', 'Internal blinds', 'External blinds', 'Plantation shutters'];
+
+const SKIP = /closer|build.?out|pet door|lock ?guard|stop bead|powdercoat|surcharge|colour|deposit|partial invoice|discount|saving|pelmet|cassette|handle|accessor|install(ation)? only|removal|travel|\bmotor\b|\bremote\b|charger|hub/i;
+
+// Same rules as the Monday refresh's units.py. Name based, as ServiceM8 line items carry the product name.
+export function classifyUnit(name = '') {
+  const n = name.toLowerCase();
+  if (SKIP.test(name)) return null;
+  if (n.includes('shutter')) return 'Plantation shutters';
+  if (/zip ?screen|zip blind|external|outdoor|awning|straight drop/.test(n)) return 'External blinds';
+  if (/blind/.test(n)) return 'Internal blinds';
+  const insect = /insect|fly ?screen|flyscreen/.test(n);
+  if (/\bdoor\b/.test(n)) return insect ? 'Insect doors' : 'Security & barrier doors';
+  if (/window/.test(n)) return insect ? 'Insect windows' : 'Security & barrier windows';
+  return null;
+}
+
+const day = (s) => (s && !String(s).startsWith('0000') ? String(s).slice(0, 10) : null);
+const truthy = (v) => v === true || v === 1 || v === '1' || v === 'true';
+const isActive = (x) => String(x.active ?? '1') !== '0';
+
+export function buildLive(allJobs = [], allMaterials = []) {
+  const revenueByDay = {};
+  const invoicesByDay = {};
+  const unitsByDay = {};
+  const jobsById = new Map();
+
+  for (const j of allJobs) {
+    if (!isActive(j)) continue;
+    jobsById.set(j.uuid, j);
+    const invDay = day(j.invoice_date);
+    const sent = truthy(j.invoice_sent) || Boolean(day(j.invoice_sent_stamp));
+    if (sent && invDay) {
+      const amt = parseFloat(j.total_invoice_amount || 0) / 1.1;
+      revenueByDay[invDay] = Math.round(((revenueByDay[invDay] || 0) + amt) * 100) / 100;
+      invoicesByDay[invDay] = (invoicesByDay[invDay] || 0) + 1;
+    }
+  }
+
+  for (const m of allMaterials) {
+    if (!isActive(m) || !m.job_uuid) continue;
+    const j = jobsById.get(m.job_uuid);
+    if (!j) continue;
+    const id = String(j.generated_job_id || '');
+    if (/[A-Za-z]$/.test(id) || id === '64' || id === '399') continue; // deposit jobs and reminder lists
+    if (!['Work Order', 'Completed'].includes(j.status)) continue;
+    const accepted = day(j.work_order_date);
+    if (!accepted) continue;
+    const type = classifyUnit(m.name || '');
+    const qty = parseFloat(m.quantity) || 0;
+    if (!type || qty <= 0) continue;
+    unitsByDay[accepted] = unitsByDay[accepted] || {};
+    unitsByDay[accepted][type] = (unitsByDay[accepted][type] || 0) + qty;
+  }
+
+  return { revenueByDay, invoicesByDay, unitsByDay, syncedAt: new Date().toISOString() };
+}
 
 export function createReport(dataDir) {
   const dataPath = join(dataDir, 'report-data.json');
   const pricesPath = join(dataDir, 'report-prices.json');
   let data = { revenue: [], orders: [], register: [], units: [], updatedAt: null };
   let prices = {};
+  let live = null;
   try { data = JSON.parse(readFileSync(dataPath, 'utf-8')); } catch {}
   try { prices = JSON.parse(readFileSync(pricesPath, 'utf-8')); } catch {}
 
   const rowsOf = (x) => (Array.isArray(x) ? x : Array.isArray(x?.rows) ? x.rows : null);
 
+  function setLive({ allJobs, allMaterials }) {
+    live = buildLive(allJobs, allMaterials);
+  }
+
   function routes(app) {
-    app.get('/api/report', (_req, res) => res.json({ ...data, prices }));
+    app.get('/api/report', (_req, res) => res.json({ ...data, prices, live }));
 
     // Weekly refresh. Accepts {revenue, orders, register, units?}, each a list or {rows}.
     app.post('/api/report/data', (req, res) => {
@@ -40,5 +104,5 @@ export function createReport(dataDir) {
     });
   }
 
-  return { routes };
+  return { routes, setLive };
 }
