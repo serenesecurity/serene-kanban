@@ -7,7 +7,7 @@ import { join } from 'path';
 export function createReport(dataDir) {
   const dataPath = join(dataDir, 'report-data.json');
   const pricesPath = join(dataDir, 'report-prices.json');
-  let data = { revenue: [], orders: [], register: [], updatedAt: null };
+  let data = { revenue: [], orders: [], register: [], units: [], updatedAt: null };
   let prices = {};
   try { data = JSON.parse(readFileSync(dataPath, 'utf-8')); } catch {}
   try { prices = JSON.parse(readFileSync(pricesPath, 'utf-8')); } catch {}
@@ -17,14 +17,15 @@ export function createReport(dataDir) {
   function routes(app) {
     app.get('/api/report', (_req, res) => res.json({ ...data, prices }));
 
-    // Weekly refresh. Accepts {revenue, orders, register}, each a list or {rows}.
+    // Weekly refresh. Accepts {revenue, orders, register, units?}, each a list or {rows}.
     app.post('/api/report/data', (req, res) => {
       const body = typeof req.body?.payload === 'string' ? JSON.parse(req.body.payload) : req.body;
       const revenue = rowsOf(body?.revenue); const orders = rowsOf(body?.orders); const register = rowsOf(body?.register);
       if (!revenue || !orders || !register) return res.status(400).json({ error: 'Need revenue, orders and register lists' });
-      data = { revenue, orders, register, updatedAt: new Date().toISOString() };
+      const units = rowsOf(body?.units) || data.units || [];
+      data = { revenue, orders, register, units, updatedAt: new Date().toISOString() };
       writeFileSync(dataPath, JSON.stringify(data), 'utf-8');
-      res.json({ ok: true, counts: { revenue: revenue.length, orders: orders.length, register: register.length } });
+      res.json({ ok: true, counts: { revenue: revenue.length, orders: orders.length, register: register.length, units: units.length } });
     });
 
     // David sets a unit price (register item) or order total (order-<job>).
