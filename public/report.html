@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Serene Board · Weekly Report</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { overflow: auto; height: auto; min-height: 100vh; }
+    #header { flex-wrap: wrap; }
+    @media (max-width: 520px) { #updated { flex-basis: 100%; } }
+    .rp { max-width: 1200px; width: 100%; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 28px; }
+    .rp h1 { font-size: 24px; font-weight: 600; }
+    .rp h2 { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .rp-lede { color: var(--text-dim); margin-top: 6px; max-width: 70ch; line-height: 1.5; }
+    .rp-lede b { color: var(--text); }
+    .rp-note { color: var(--text-muted); font-size: 12px; margin-bottom: 10px; max-width: 80ch; line-height: 1.5; }
+    .rp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .rp-card { background: var(--column-bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .rp-card .lbl { font-size: 12px; color: var(--text-dim); }
+    .rp-card .val { font-size: 26px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .rp-card .sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+    .good { color: var(--success); } .bad { color: var(--danger); } .warn { color: var(--warning); }
+    .rp-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .rp table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .rp th, .rp td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .rp th { color: var(--text-dim); font-weight: 500; background: var(--column-bg); position: sticky; top: 0; }
+    .rp tr:last-child td { border-bottom: 0; }
+    .rp .num { text-align: right; }
+    .rp td.wrap { white-space: normal; min-width: 18ch; }
+    .rp-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--column-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+    .rp-form select, .rp-form input, .rp-bar select { background: var(--board-bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font: inherit; font-size: 13px; }
+    .rp-form select { flex: 1 1 280px; min-width: 0; }
+    .rp-form input { width: 150px; }
+    .rp-form button { background: var(--accent); color: #0f172a; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+    .rp-bar { margin-bottom: 10px; }
+    .rp details { color: var(--text-dim); font-size: 13px; }
+    .rp details summary { cursor: pointer; color: var(--text); font-weight: 500; }
+    .rp details li { margin: 6px 0 0 18px; line-height: 1.5; }
+    .rp-empty { color: var(--text-muted); padding: 12px; }
+  </style>
+</head>
+<body>
+  <header id="header">
+    <div class="header-brand">
+      <img src="logo.png" alt="Serene Security" class="header-logo">
+      <a href="/" class="nav-link">Board</a>
+      <a href="/logout" class="nav-link">Sign out</a>
+    </div>
+    <span id="updated" class="job-count"></span>
+  </header>
+
+  <main class="rp">
+    <section>
+      <h1>Weekly Performance</h1>
+      <p class="rp-lede" id="lede">Loading…</p>
+    </section>
+
+    <section>
+      <h2>Latest full week: <span id="wklabel">—</span></h2>
+      <div class="rp-cards" id="cards"></div>
+    </section>
+
+    <section>
+      <h2>Week by week</h2>
+      <p class="rp-note">Revenue is what was invoiced that week. Costs are what was ordered that week, so a single week swings with timing. Full cost history starts the week of 16 November and grows each Monday.</p>
+      <div class="rp-scroll"><table>
+        <thead><tr><th>Week</th><th class="num">Revenue</th><th class="num">Products ordered</th><th class="num">Parts</th><th class="num">Stock</th><th class="num">Gross profit</th><th class="num">Margin</th><th class="num">Equipment</th><th class="num">Unpriced items</th></tr></thead>
+        <tbody id="weeks"></tbody>
+      </table></div>
+    </section>
+
+    <section>
+      <h2>Product orders</h2>
+      <p class="rp-note">Doors, screens and blinds, dated by the supplier order form.</p>
+      <div class="rp-scroll"><table>
+        <thead><tr><th>Ordered</th><th>Job</th><th>Supplier</th><th class="num">Cost ex GST</th><th>Price from</th></tr></thead>
+        <tbody id="orders"></tbody>
+      </table></div>
+    </section>
+
+    <section>
+      <h2>Cost Register</h2>
+      <p class="rp-note">Every part ordered on the Kanban board, priced from the Darley and CommandeX lists. Set a price for estimates and missing items below; your price replaces the estimate from then on.</p>
+      <div class="rp-form">
+        <select id="pick" aria-label="Item to price"></select>
+        <input id="price" type="number" min="0" step="0.01" placeholder="Unit price ex GST" aria-label="Unit price ex GST">
+        <button id="save" type="button">Save price</button>
+        <span id="saved" class="good" hidden>Saved.</span>
+        <span id="unsaved" class="bad" hidden>That wasn’t saved.</span>
+      </div>
+      <div class="rp-bar">
+        <select id="filter" aria-label="Show">
+          <option value="attention">Needs attention</option>
+          <option value="all">All items</option>
+        </select>
+      </div>
+      <div class="rp-scroll"><table>
+        <thead><tr><th>Ordered</th><th>Job</th><th>Supplier</th><th>Item</th><th class="num">Qty</th><th class="num">Unit ex GST</th><th class="num">Total</th><th>Counts as</th><th>Price from</th></tr></thead>
+        <tbody id="register"></tbody>
+      </table></div>
+    </section>
+
+    <details>
+      <summary>How the numbers are worked out</summary>
+      <ul>
+        <li>Revenue: ServiceM8 invoices sent in the week, divided by 1.1 to remove GST. Deposits count in the week they are invoiced.</li>
+        <li>Products ordered: the total ex GST on each Canbrax order form (doors and window screens), and ServiceM8 catalogue purchase cost for BJs orders.</li>
+        <li>Parts: Kanban items ordered for customer jobs, at Darley (20 August 2026 list) and CommandeX prices.</li>
+        <li>Stock: general orders (jobs 64 and 399) that end up on jobs, such as screws, rollers and lock cylinders.</li>
+        <li>Equipment: tools and gear such as the compressor. Shown, but left out of gross profit.</li>
+        <li>Gross profit: revenue minus products, parts and stock. Margin: gross profit as a share of revenue.</li>
+        <li>Estimates: one off purchases (Bunnings, tool shops) priced from online listings, ex GST, until you set the real price.</li>
+      </ul>
+    </details>
+  </main>
+
+<script>
+(() => {
+  const START = '2026-11-16';
+  const $ = (id) => document.getElementById(id);
+  const fmt0 = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
+  const fmt2 = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
+  const money = (v) => v == null || isNaN(v) ? '—' : fmt0.format(v);
+  const money2 = (v) => v == null || isNaN(v) ? '—' : fmt2.format(v);
+  const pct = (v) => v == null || isNaN(v) ? '—' : (v * 100).toFixed(1) + '%';
+  const day = (s) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Brisbane' });
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+  const td = (tr, text, cls) => tr.appendChild(el('td', text, cls));
+  const attention = (r) => r.status === 'Estimate' || r.status === 'Needs price';
+  let state = null;
+
+  function compute(d) {
+    const P = d.prices || {};
+    const orders = d.orders.map((o) => P[o.id] ? { ...o, cost_ex_gst: P[o.id].price, status: 'Your price' } : o);
+    const register = d.register.map((r) => {
+      const own = P[r.id]; const unit = own ? own.price : (r.unit_cost == null ? null : Number(r.unit_cost));
+      return { ...r, unit_cost: unit, total: unit == null ? null : r2(unit * Number(r.qty)), status: own ? 'Your price' : r.status };
+    });
+    const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
+    const weekSet = new Set([...orders.map((o) => o.week), ...register.map((r) => r.week)]);
+    const weeks = [...weekSet].filter((w) => w >= START).sort().map((w) => {
+      const rev = sum(d.revenue.filter((x) => x.week === w).map((x) => x.invoiced_ex_gst));
+      const ow = orders.filter((o) => o.week === w), rw = register.filter((r) => r.week === w);
+      const products = sum(ow.map((o) => o.cost_ex_gst));
+      const parts = sum(rw.filter((r) => r.category === 'Job materials').map((r) => r.total));
+      const stock = sum(rw.filter((r) => r.category === 'Stock and consumables').map((r) => r.total));
+      const equipment = sum(rw.filter((r) => r.category === 'Equipment').map((r) => r.total));
+      const gp = rev - products - parts - stock;
+      const end = new Date(w + 'T00:00:00Z'); end.setUTCDate(end.getUTCDate() + 7);
+      const complete = end.toISOString().slice(0, 10) <= today();
+      const unpriced = ow.filter((o) => o.cost_ex_gst == null).length + rw.filter((r) => r.total == null).length;
+      return { week: w, complete, revenue: rev, products, parts, stock, equipment, gp, margin: rev ? gp / rev : null, unpriced };
+    });
+    const full = weeks.filter((w) => w.complete);
+    const tRev = sum(full.map((w) => w.revenue)), tGp = sum(full.map((w) => w.gp));
+    return { orders, register, weeks, latest: full[full.length - 1] || weeks[weeks.length - 1], toDate: { weeks: full.length, margin: tRev ? tGp / tRev : null } };
+  }
+
+  function render() {
+    const c = compute(state);
+    $('updated').textContent = state.updatedAt ? 'Data refreshed ' + new Date(state.updatedAt).toLocaleString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'No data yet';
+    const l = c.latest;
+    const lede = $('lede'); lede.replaceChildren();
+    if (!l) { lede.textContent = 'No report data yet. It arrives with the Monday refresh.'; return; }
+    lede.append('Week of ' + day(l.week) + ': ', el('b', money(l.revenue)), ' invoiced at a ', el('b', pct(l.margin)), ' gross margin. Across the ', el('b', String(c.toDate.weeks)), ' tracked weeks the margin is ', el('b', pct(c.toDate.margin)), ', the steadier figure because orders and invoices land in different weeks.');
+    $('wklabel').textContent = day(l.week);
+
+    const cards = $('cards'); cards.replaceChildren();
+    const card = (label, val, sub, cls) => { const k = el('div', null, 'rp-card'); k.append(el('div', label, 'lbl'), el('div', val, 'val' + (cls ? ' ' + cls : ''))); if (sub) k.append(el('div', sub, 'sub')); cards.append(k); };
+    card('Revenue invoiced, ex GST', money(l.revenue), 'Week of ' + day(l.week));
+    card('Products ordered', money(l.products), 'Plus parts ' + money(l.parts) + ' and stock ' + money(l.stock));
+    card('Gross profit', money(l.gp), 'Costs ' + money(l.products + l.parts + l.stock), l.gp < 0 ? 'bad' : '');
+    card('Gross margin this week', pct(l.margin), l.unpriced ? l.unpriced + (l.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced', l.margin != null && l.margin < 0.35 ? 'warn' : 'good');
+    card('Margin, all tracked weeks', pct(c.toDate.margin), c.toDate.weeks + ' weeks since 16 Nov', c.toDate.margin != null && c.toDate.margin < 0.35 ? 'warn' : 'good');
+
+    const wb = $('weeks'); wb.replaceChildren();
+    c.weeks.slice().reverse().forEach((w) => {
+      const tr = wb.insertRow();
+      td(tr, day(w.week) + (w.complete ? '' : ' (so far)')); td(tr, money(w.revenue), 'num'); td(tr, money(w.products), 'num'); td(tr, money(w.parts), 'num');
+      td(tr, money(w.stock), 'num'); td(tr, money(w.gp), 'num' + (w.gp < 0 ? ' bad' : '')); td(tr, pct(w.margin), 'num');
+      td(tr, money(w.equipment), 'num'); td(tr, String(w.unpriced), 'num' + (w.unpriced ? ' warn' : ''));
+    });
+
+    const ob = $('orders'); ob.replaceChildren();
+    c.orders.filter((o) => o.week >= START).slice().reverse().forEach((o) => {
+      const tr = ob.insertRow();
+      td(tr, day(o.order_date)); td(tr, o.job); td(tr, o.supplier);
+      td(tr, money2(o.cost_ex_gst), 'num' + (o.cost_ex_gst == null ? ' warn' : ''));
+      const s = td(tr, o.status, o.status === 'Needs price' ? 'warn' : ''); if (o.source) s.title = o.source;
+    });
+
+    const mode = $('filter').value;
+    const rb = $('register'); rb.replaceChildren();
+    const rows = c.register.filter((r) => mode === 'all' || attention(r)).sort((a, b) => b.ordered.localeCompare(a.ordered));
+    if (!rows.length) { const tr = rb.insertRow(); const x = td(tr, 'Every item is priced.', 'rp-empty'); x.colSpan = 9; }
+    rows.forEach((r) => {
+      const tr = rb.insertRow();
+      td(tr, day(r.ordered)); td(tr, r.job); td(tr, r.supplier); td(tr, r.description, 'wrap');
+      td(tr, String(r.qty), 'num'); td(tr, money2(r.unit_cost), 'num' + (r.unit_cost == null ? ' warn' : ''));
+      td(tr, money2(r.total), 'num'); td(tr, r.category);
+      const s = td(tr, r.status, r.status === 'Needs price' ? 'warn' : ''); if (r.source) s.title = r.source;
+    });
+
+    const pick = $('pick'); const keep = pick.value; pick.replaceChildren(new Option('Choose an item to price', ''));
+    c.orders.filter((o) => o.week >= START && (o.cost_ex_gst == null || o.status === 'Your price'))
+      .forEach((o) => pick.append(new Option('Job ' + o.job + ' ' + o.supplier + ' order (' + (o.cost_ex_gst == null ? 'needs price' : money2(o.cost_ex_gst)) + ')', o.id)));
+    c.register.filter((r) => attention(r) || r.status === 'Your price').sort((a, b) => b.ordered.localeCompare(a.ordered))
+      .forEach((r) => pick.append(new Option(r.description + ' · ' + r.supplier + ' (' + (r.unit_cost == null ? 'needs price' : money2(r.unit_cost) + ' ' + r.status.toLowerCase()) + ')', r.id)));
+    pick.value = [...pick.options].some((o) => o.value === keep) ? keep : '';
+  }
+
+  async function load() {
+    const res = await fetch('/api/report');
+    if (res.status === 401) { location.href = '/login?next=/report'; return; }
+    state = await res.json();
+    render();
+  }
+
+  $('filter').addEventListener('change', () => state && render());
+  $('save').addEventListener('click', async () => {
+    const id = $('pick').value, v = $('price').value;
+    if (!id || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
+    let ok = false;
+    try {
+      const res = await fetch('/api/report/prices/' + encodeURIComponent(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price: Number(v) }) });
+      if (res.ok) { state.prices = (await res.json()).prices; ok = true; }
+    } catch {}
+    $('saved').hidden = !ok; $('unsaved').hidden = ok;
+    if (ok) { $('price').value = ''; render(); }
+  });
+
+  load().catch(() => { $('lede').textContent = 'The report didn’t load. Refresh the page to try again.'; });
+})();
+</script>
+</body>
+</html>
