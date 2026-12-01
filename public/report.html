@@ -237,11 +237,14 @@
     const windows = (units['Security & barrier windows'] || 0) + (units['Insect windows'] || 0);
     const other = uTotal - doors - windows;
     const since = partial ? 'Since 16 Nov only' : null;
-    card('Revenue invoiced, ex GST', money(revenue), lv ? invoices + ' invoices' : 'Waiting for the next board sync');
-    card('Products ordered', ta <= r.b ? money(k.products) : '—', since || ('Plus parts ' + money(k.parts) + ' and stock ' + money(k.stock)));
-    card('Gross profit', money(gp), since ? since + ', costs ' + money(cogs) : 'Costs ' + money(cogs), gp != null && gp < 0 ? 'bad' : '');
-    card('Gross margin', pct(margin), since || (k.unpriced ? k.unpriced + (k.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced'), mClass(margin));
-    card('Units sold', lv ? String(uTotal) : '—', lv ? doors + ' doors · ' + windows + ' windows' + (other ? ' · ' + other + ' blinds and shutters' : '') : '');
+    card('Revenue invoiced, ex GST', money(revenue), lv ? invoices + (invoices === 1 ? ' invoice' : ' invoices') : 'Waiting for the next board sync');
+    const lastCost = [...c.orders.map((x) => x.order_date), ...c.register.map((x) => x.ordered)].sort().pop() || START;
+    const noCosts = cogs === 0 && r.b > lastCost;   // the Monday refresh has not brought this period's orders in yet
+    const wait = 'Costs arrive with Monday’s refresh';
+    card('Products ordered', noCosts ? '—' : (ta <= r.b ? money(k.products) : '—'), noCosts ? wait : (since || ('Plus parts ' + money(k.parts) + ' and stock ' + money(k.stock))));
+    card('Gross profit', noCosts ? '—' : money(gp), noCosts ? wait : (since ? since + ', costs ' + money(cogs) : 'Costs ' + money(cogs)), !noCosts && gp != null && gp < 0 ? 'bad' : '');
+    card('Gross margin', noCosts ? '—' : pct(margin), noCosts ? wait : (since || (k.unpriced ? k.unpriced + (k.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced')), noCosts ? '' : mClass(margin));
+    card('Units sold', lv ? String(uTotal) : '—', lv ? doors + (doors === 1 ? ' door · ' : ' doors · ') + windows + (windows === 1 ? ' window' : ' windows') + (other ? ' · ' + other + ' blinds and shutters' : '') : '');
     if (partial) {
       note.hidden = false;
       note.textContent = 'Revenue and units cover the whole period, live from ServiceM8. Costs are only tracked from 16 November, so products ordered, gross profit and margin cover 16 November onwards only.';

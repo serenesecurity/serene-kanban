@@ -7,7 +7,7 @@ import { join } from 'path';
 
 export const UNIT_TYPES = ['Security & barrier doors', 'Insect doors', 'Security & barrier windows', 'Insect windows', 'Internal blinds', 'External blinds', 'Plantation shutters'];
 
-const SKIP = /closer|build.?out|pet door|lock ?guard|stop bead|powdercoat|surcharge|colour|deposit|partial invoice|discount|saving|pelmet|cassette|handle|accessor|install(ation)? only|removal|travel|\bmotor\b|\bremote\b|charger|hub/i;
+const SKIP = /closer|build.?out|pet door|lock ?guard|stop bead|powdercoat|surcharge|colour|deposit|partial invoice|discount|saving|pelmet|cassette|\bhandle\b(?! side)|accessor|install(ation)? only|removal|travel|\bmotor\b|\bremote\b|charger|hub/i;
 
 // Same rules as the Monday refresh's units.py. Name based, as ServiceM8 line items carry the product name.
 export function classifyUnit(name = '') {
@@ -26,6 +26,20 @@ const day = (s) => (s && !String(s).startsWith('0000') ? String(s).slice(0, 10) 
 const truthy = (v) => v === true || v === 1 || v === '1' || v === 'true';
 const isActive = (x) => String(x.active ?? '1') !== '0';
 
+// Product looking lines from the last 12 months that no rule counted, so gaps can be spotted.
+function topUnclassified(allMaterials, jobsById) {
+  const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const counts = {};
+  for (const m of allMaterials) {
+    const j = jobsById.get(m.job_uuid);
+    if (!j || !isActive(m) || !['Work Order', 'Completed'].includes(j.status) || (day(j.work_order_date) || '') < since) continue;
+    const name = String(m.name || '').split(' -- ')[0].trim();
+    if (!/door|window|screen|blind|shutter|awning/i.test(name) || classifyUnit(m.name || '')) continue;
+    counts[name] = (counts[name] || 0) + (parseFloat(m.quantity) || 0);
+  }
+  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 40);
+}
+
 export function buildLive(allJobs = [], allMaterials = []) {
   const revenueByDay = {};
   const invoicesByDay = {};
@@ -36,8 +50,10 @@ export function buildLive(allJobs = [], allMaterials = []) {
     if (!isActive(j)) continue;
     jobsById.set(j.uuid, j);
     const invDay = day(j.invoice_date);
+    // Revenue = every invoice on ServiceM8's Invoices screen (completed jobs, sent or not),
+    // plus invoices sent on jobs not yet completed (deposits and prepaid jobs).
     const sent = truthy(j.invoice_sent) || Boolean(day(j.invoice_sent_stamp));
-    if (sent && invDay) {
+    if (invDay && (j.status === 'Completed' || sent)) {
       const amt = parseFloat(j.total_invoice_amount || 0) / 1.1;
       revenueByDay[invDay] = Math.round(((revenueByDay[invDay] || 0) + amt) * 100) / 100;
       invoicesByDay[invDay] = (invoicesByDay[invDay] || 0) + 1;
@@ -60,7 +76,7 @@ export function buildLive(allJobs = [], allMaterials = []) {
     unitsByDay[accepted][type] = (unitsByDay[accepted][type] || 0) + qty;
   }
 
-  return { revenueByDay, invoicesByDay, unitsByDay, syncedAt: new Date().toISOString() };
+  return { revenueByDay, invoicesByDay, unitsByDay, unclassified: topUnclassified(allMaterials, jobsById), syncedAt: new Date().toISOString() };
 }
 
 export function createReport(dataDir) {
