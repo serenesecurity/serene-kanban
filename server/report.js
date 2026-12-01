@@ -50,8 +50,10 @@ export function buildLive(allJobs = [], allMaterials = []) {
     if (!isActive(j)) continue;
     jobsById.set(j.uuid, j);
     const invDay = day(j.invoice_date);
+    // Revenue = every invoice on ServiceM8's Invoices screen (completed jobs, sent or not),
+    // plus invoices sent on jobs not yet completed (deposits and prepaid jobs).
     const sent = truthy(j.invoice_sent) || Boolean(day(j.invoice_sent_stamp));
-    if (sent && invDay) {
+    if (invDay && (j.status === 'Completed' || sent)) {
       const amt = parseFloat(j.total_invoice_amount || 0) / 1.1;
       revenueByDay[invDay] = Math.round(((revenueByDay[invDay] || 0) + amt) * 100) / 100;
       invoicesByDay[invDay] = (invoicesByDay[invDay] || 0) + 1;
