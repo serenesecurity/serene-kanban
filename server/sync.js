@@ -1,6 +1,6 @@
 const VALID_STATUSES = new Set(['Quote', 'Work Order']);
 
-export function createSyncManager(sm8, cache, sse) {
+export function createSyncManager(sm8, cache, sse, onRaw) {
   let syncing = false;
 
   async function fullSync() {
@@ -15,6 +15,8 @@ export function createSyncManager(sm8, cache, sse) {
         sm8.fetchAllJobMaterials(),
         sm8.fetchAllJobChecklists(),
       ]);
+
+      try { onRaw?.({ allJobs, allMaterials }); } catch (err) { console.error('Report live data error:', err.message); }
 
       const companyMap = new Map();
       for (const c of companies) {

@@ -61,12 +61,13 @@ auth.routes(app);
 app.use(auth.middleware);
 
 // --- Weekly KPI report ---
-createReport(dataDir).routes(app);
+const report = createReport(dataDir);
+report.routes(app);
 
 const sse = createSSEManager();
 const sm8 = createServiceM8Client(process.env.SERVICEM8_API_KEY);
 const cache = createCache(join(dataDir, 'kanban-cache.json'));
-const sync = createSyncManager(sm8, cache, sse);
+const sync = createSyncManager(sm8, cache, sse, report.setLive);
 
 // --- SSE endpoint ---
 app.get('/api/events', (req, res) => {

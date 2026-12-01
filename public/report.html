@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Serene Board · Weekly Report</title>
+  <title>Serene Board · Performance</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="stylesheet" href="style.css">
   <style>
@@ -39,6 +39,10 @@
     .rp details summary { cursor: pointer; color: var(--text); font-weight: 500; }
     .rp details li { margin: 6px 0 0 18px; line-height: 1.5; }
     .rp-empty { color: var(--text-muted); padding: 12px; }
+    .rp-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .rp-tabs button { background: var(--column-bg); color: var(--text-dim); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+    .rp-tabs button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+    #pnote { margin-top: 10px; }
   </style>
 </head>
 <body>
@@ -53,18 +57,26 @@
 
   <main class="rp">
     <section>
-      <h1>Weekly Performance</h1>
+      <h1>Performance</h1>
       <p class="rp-lede" id="lede">Loading…</p>
     </section>
 
     <section>
-      <h2>Latest full week: <span id="wklabel">—</span></h2>
+      <div class="rp-tabs" id="periods" role="tablist" aria-label="Period">
+        <button type="button" data-p="week" class="active">Week</button>
+        <button type="button" data-p="month">This month</button>
+        <button type="button" data-p="lastmonth">Last month</button>
+        <button type="button" data-p="3m">Last 3 months</button>
+        <button type="button" data-p="12m">Last 12 months</button>
+      </div>
+      <h2><span id="plabel">—</span></h2>
       <div class="rp-cards" id="cards"></div>
+      <p class="rp-note" id="pnote" hidden></p>
     </section>
 
     <section>
       <h2>Units sold</h2>
-      <p class="rp-note">Counted in the week the quote was accepted in ServiceM8. A centre closing pair counts as one unit. Accessories are not counted.</p>
+      <p class="rp-note">Live from ServiceM8, counted in the week the quote was accepted. A centre closing pair counts as one unit. Accessories are not counted.</p>
       <div class="rp-scroll"><table>
         <thead><tr id="units-head"><th>Product type</th></tr></thead>
         <tbody id="units"></tbody>
@@ -141,6 +153,23 @@
   const td = (tr, text, cls) => tr.appendChild(el('td', text, cls));
   const attention = (r) => r.status === 'Estimate' || r.status === 'Needs price';
   let state = null;
+  let period = 'week';
+  const CATS = ['Security & barrier doors', 'Insect doors', 'Security & barrier windows', 'Insect windows', 'Internal blinds', 'External blinds', 'Plantation shutters'];
+  const addDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const inRange = (k, a, b) => k >= a && k <= b;
+  const liveRevenue = (lv, a, b) => Object.entries(lv.revenueByDay || {}).reduce((s, [k, v]) => s + (inRange(k, a, b) ? v : 0), 0);
+  const liveInvoices = (lv, a, b) => Object.entries(lv.invoicesByDay || {}).reduce((s, [k, v]) => s + (inRange(k, a, b) ? v : 0), 0);
+  const liveUnits = (lv, a, b) => { const t = {}; Object.entries(lv.unitsByDay || {}).forEach(([k, v]) => { if (inRange(k, a, b)) Object.entries(v).forEach(([c, n]) => { t[c] = (t[c] || 0) + n; }); }); return t; };
+  const monthStart = (y, m) => new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  function periodRange(p) {
+    const t = today(); const y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)) - 1;
+    const lastEnd = addDays(monthStart(y, m), -1);
+    const fmtM = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    if (p === 'month') return { a: monthStart(y, m), b: t, label: 'This month: ' + fmtM(t) + ' to date' };
+    if (p === 'lastmonth') return { a: monthStart(y, m - 1), b: lastEnd, label: 'Last month: ' + fmtM(monthStart(y, m - 1)) };
+    if (p === '3m') return { a: monthStart(y, m - 3), b: lastEnd, label: 'Last 3 months: ' + fmtM(monthStart(y, m - 3)) + ' to ' + fmtM(lastEnd) };
+    return { a: monthStart(y, m - 12), b: lastEnd, label: 'Last 12 months: ' + fmtM(monthStart(y, m - 12)) + ' to ' + fmtM(lastEnd) };
+  }
 
   function compute(d) {
     const P = d.prices || {};
@@ -152,7 +181,7 @@
     const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
     const weekSet = new Set([...orders.map((o) => o.week), ...register.map((r) => r.week)]);
     const weeks = [...weekSet].filter((w) => w >= START).sort().map((w) => {
-      const rev = sum(d.revenue.filter((x) => x.week === w).map((x) => x.invoiced_ex_gst));
+      const rev = d.live ? liveRevenue(d.live, w, addDays(w, 6)) : sum(d.revenue.filter((x) => x.week === w).map((x) => x.invoiced_ex_gst));
       const ow = orders.filter((o) => o.week === w), rw = register.filter((r) => r.week === w);
       const products = sum(ow.map((o) => o.cost_ex_gst));
       const parts = sum(rw.filter((r) => r.category === 'Job materials').map((r) => r.total));
@@ -169,6 +198,56 @@
     return { orders, register, weeks, latest: full[full.length - 1] || weeks[weeks.length - 1], toDate: { weeks: full.length, margin: tRev ? tGp / tRev : null } };
   }
 
+  function renderCards(c, l) {
+    const cards = $('cards'); cards.replaceChildren();
+    const note = $('pnote'); note.hidden = true;
+    const card = (label, val, sub, cls) => { const k = el('div', null, 'rp-card'); k.append(el('div', label, 'lbl'), el('div', val, 'val' + (cls ? ' ' + cls : ''))); if (sub) k.append(el('div', sub, 'sub')); cards.append(k); };
+    const mClass = (m) => m != null && m < 0.35 ? 'warn' : 'good';
+    if (period === 'week') {
+      $('plabel').textContent = 'Latest full week: ' + day(l.week);
+      card('Revenue invoiced, ex GST', money(l.revenue), 'Week of ' + day(l.week));
+      card('Products ordered', money(l.products), 'Plus parts ' + money(l.parts) + ' and stock ' + money(l.stock));
+      card('Gross profit', money(l.gp), 'Costs ' + money(l.products + l.parts + l.stock), l.gp < 0 ? 'bad' : '');
+      card('Gross margin this week', pct(l.margin), l.unpriced ? l.unpriced + (l.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced', mClass(l.margin));
+      card('Margin, all tracked weeks', pct(c.toDate.margin), c.toDate.weeks + ' weeks since 16 Nov', mClass(c.toDate.margin));
+      return;
+    }
+    const r = periodRange(period);
+    $('plabel').textContent = r.label;
+    const lv = state.live;
+    const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
+    const ta = r.a < START ? START : r.a;          // costs are only tracked from START
+    const costsIn = (a, b) => {
+      const o = c.orders.filter((x) => inRange(x.order_date, a, b)), g = c.register.filter((x) => inRange(x.ordered, a, b));
+      return { products: sum(o.map((x) => x.cost_ex_gst)), parts: sum(g.filter((x) => x.category === 'Job materials').map((x) => x.total)),
+        stock: sum(g.filter((x) => x.category === 'Stock and consumables').map((x) => x.total)),
+        unpriced: o.filter((x) => x.cost_ex_gst == null).length + g.filter((x) => x.total == null).length };
+    };
+    const revenue = lv ? liveRevenue(lv, r.a, r.b) : null;
+    const invoices = lv ? liveInvoices(lv, r.a, r.b) : 0;
+    const k = ta <= r.b ? costsIn(ta, r.b) : { products: 0, parts: 0, stock: 0, unpriced: 0 };
+    const trackedRev = lv && ta <= r.b ? liveRevenue(lv, ta, r.b) : null;
+    const cogs = k.products + k.parts + k.stock;
+    const gp = trackedRev == null ? null : trackedRev - cogs;
+    const margin = trackedRev ? gp / trackedRev : null;
+    const partial = r.a < START;
+    const units = lv ? liveUnits(lv, r.a, r.b) : {};
+    const uTotal = sum(Object.values(units));
+    const doors = (units['Security & barrier doors'] || 0) + (units['Insect doors'] || 0);
+    const windows = (units['Security & barrier windows'] || 0) + (units['Insect windows'] || 0);
+    const other = uTotal - doors - windows;
+    const since = partial ? 'Since 16 Nov only' : null;
+    card('Revenue invoiced, ex GST', money(revenue), lv ? invoices + ' invoices' : 'Waiting for the next board sync');
+    card('Products ordered', ta <= r.b ? money(k.products) : '—', since || ('Plus parts ' + money(k.parts) + ' and stock ' + money(k.stock)));
+    card('Gross profit', money(gp), since ? since + ', costs ' + money(cogs) : 'Costs ' + money(cogs), gp != null && gp < 0 ? 'bad' : '');
+    card('Gross margin', pct(margin), since || (k.unpriced ? k.unpriced + (k.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced'), mClass(margin));
+    card('Units sold', lv ? String(uTotal) : '—', lv ? doors + ' doors · ' + windows + ' windows' + (other ? ' · ' + other + ' blinds and shutters' : '') : '');
+    if (partial) {
+      note.hidden = false;
+      note.textContent = 'Revenue and units cover the whole period, live from ServiceM8. Costs are only tracked from 16 November, so products ordered, gross profit and margin cover 16 November onwards only.';
+    }
+  }
+
   function render() {
     const c = compute(state);
     $('updated').textContent = state.updatedAt ? 'Data refreshed ' + new Date(state.updatedAt).toLocaleString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'No data yet';
@@ -176,25 +255,24 @@
     const lede = $('lede'); lede.replaceChildren();
     if (!l) { lede.textContent = 'No report data yet. It arrives with the Monday refresh.'; return; }
     lede.append('Week of ' + day(l.week) + ': ', el('b', money(l.revenue)), ' invoiced at a ', el('b', pct(l.margin)), ' gross margin. Across the ', el('b', String(c.toDate.weeks)), ' tracked weeks the margin is ', el('b', pct(c.toDate.margin)), ', the steadier figure because orders and invoices land in different weeks.');
-    $('wklabel').textContent = day(l.week);
-
-    const cards = $('cards'); cards.replaceChildren();
-    const card = (label, val, sub, cls) => { const k = el('div', null, 'rp-card'); k.append(el('div', label, 'lbl'), el('div', val, 'val' + (cls ? ' ' + cls : ''))); if (sub) k.append(el('div', sub, 'sub')); cards.append(k); };
-    card('Revenue invoiced, ex GST', money(l.revenue), 'Week of ' + day(l.week));
-    card('Products ordered', money(l.products), 'Plus parts ' + money(l.parts) + ' and stock ' + money(l.stock));
-    card('Gross profit', money(l.gp), 'Costs ' + money(l.products + l.parts + l.stock), l.gp < 0 ? 'bad' : '');
-    card('Gross margin this week', pct(l.margin), l.unpriced ? l.unpriced + (l.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced', l.margin != null && l.margin < 0.35 ? 'warn' : 'good');
-    card('Margin, all tracked weeks', pct(c.toDate.margin), c.toDate.weeks + ' weeks since 16 Nov', c.toDate.margin != null && c.toDate.margin < 0.35 ? 'warn' : 'good');
+    renderCards(c, l);
 
     // Units sold: product types down the side, latest weeks across.
-    const CATS = ['Security & barrier doors', 'Insect doors', 'Security & barrier windows', 'Insect windows', 'Internal blinds', 'External blinds', 'Plantation shutters'];
-    const units = (state.units || []).filter((u) => u.week >= START);
+    let units = (state.units || []).filter((u) => u.week >= START);
+    if (state.live) {
+      units = [];
+      const firstWeek = addDays(today(), -((new Date(today() + 'T00:00:00Z').getUTCDay() + 6) % 7));
+      for (let k = 0; k < 6; k++) {
+        const w = addDays(firstWeek, -7 * k);
+        Object.entries(liveUnits(state.live, w, addDays(w, 6))).forEach(([category, n]) => units.push({ week: w, category, units: n }));
+      }
+    }
     const uWeeks = [...new Set(units.map((u) => u.week))].sort().reverse().slice(0, 6);
     const head = $('units-head'); head.replaceChildren(el('th', 'Product type'));
     uWeeks.forEach((w) => { const th = el('th', day(w), 'num'); head.append(th); });
     head.append(el('th', 'Total', 'num'));
     const ub = $('units'); ub.replaceChildren();
-    if (!uWeeks.length) { const tr = ub.insertRow(); const x = td(tr, 'No units yet. They arrive with the Monday refresh.', 'rp-empty'); x.colSpan = 2; }
+    if (!uWeeks.length) { const tr = ub.insertRow(); const x = td(tr, 'No units yet.', 'rp-empty'); x.colSpan = 2; }
     else {
       const get = (w, c) => units.filter((u) => u.week === w && u.category === c).reduce((s, u) => s + Number(u.units), 0);
       [...CATS, 'Total'].forEach((c) => {
@@ -250,6 +328,11 @@
   }
 
   $('filter').addEventListener('change', () => state && render());
+  document.querySelectorAll('#periods button').forEach((b) => b.addEventListener('click', () => {
+    period = b.dataset.p;
+    document.querySelectorAll('#periods button').forEach((x) => x.classList.toggle('active', x === b));
+    if (state) render();
+  }));
   $('save').addEventListener('click', async () => {
     const id = $('pick').value, v = $('price').value;
     if (!id || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
