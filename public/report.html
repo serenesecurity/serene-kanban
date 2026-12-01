@@ -63,6 +63,15 @@
     </section>
 
     <section>
+      <h2>Units sold</h2>
+      <p class="rp-note">Counted in the week the quote was accepted in ServiceM8. A centre closing pair counts as one unit. Accessories are not counted.</p>
+      <div class="rp-scroll"><table>
+        <thead><tr id="units-head"><th>Product type</th></tr></thead>
+        <tbody id="units"></tbody>
+      </table></div>
+    </section>
+
+    <section>
       <h2>Week by week</h2>
       <p class="rp-note">Revenue is what was invoiced that week. Costs are what was ordered that week, so a single week swings with timing. Full cost history starts the week of 16 November and grows each Monday.</p>
       <div class="rp-scroll"><table>
@@ -176,6 +185,26 @@
     card('Gross profit', money(l.gp), 'Costs ' + money(l.products + l.parts + l.stock), l.gp < 0 ? 'bad' : '');
     card('Gross margin this week', pct(l.margin), l.unpriced ? l.unpriced + (l.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced', l.margin != null && l.margin < 0.35 ? 'warn' : 'good');
     card('Margin, all tracked weeks', pct(c.toDate.margin), c.toDate.weeks + ' weeks since 16 Nov', c.toDate.margin != null && c.toDate.margin < 0.35 ? 'warn' : 'good');
+
+    // Units sold: product types down the side, latest weeks across.
+    const CATS = ['Security & barrier doors', 'Insect doors', 'Security & barrier windows', 'Insect windows', 'Internal blinds', 'External blinds', 'Plantation shutters'];
+    const units = (state.units || []).filter((u) => u.week >= START);
+    const uWeeks = [...new Set(units.map((u) => u.week))].sort().reverse().slice(0, 6);
+    const head = $('units-head'); head.replaceChildren(el('th', 'Product type'));
+    uWeeks.forEach((w) => { const th = el('th', day(w), 'num'); head.append(th); });
+    head.append(el('th', 'Total', 'num'));
+    const ub = $('units'); ub.replaceChildren();
+    if (!uWeeks.length) { const tr = ub.insertRow(); const x = td(tr, 'No units yet. They arrive with the Monday refresh.', 'rp-empty'); x.colSpan = 2; }
+    else {
+      const get = (w, c) => units.filter((u) => u.week === w && u.category === c).reduce((s, u) => s + Number(u.units), 0);
+      [...CATS, 'Total'].forEach((c) => {
+        const tr = ub.insertRow(); const isT = c === 'Total';
+        const name = td(tr, c); if (isT) name.style.fontWeight = '600';
+        let all = 0;
+        uWeeks.forEach((w) => { const v = isT ? CATS.reduce((s, k) => s + get(w, k), 0) : get(w, c); all += v; const cell = td(tr, v ? String(v) : '—', 'num'); if (isT) cell.style.fontWeight = '600'; });
+        const t = td(tr, all ? String(all) : '—', 'num'); t.style.fontWeight = '600';
+      });
+    }
 
     const wb = $('weeks'); wb.replaceChildren();
     c.weeks.slice().reverse().forEach((w) => {
