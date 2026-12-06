@@ -7,7 +7,15 @@ import { join } from 'path';
 
 export const UNIT_TYPES = ['Security & barrier doors', 'Insect doors', 'Security & barrier windows', 'Insect windows', 'Internal blinds', 'External blinds', 'Plantation shutters'];
 
-const SKIP = /closer|build.?out|pet door|lock ?guard|stop bead|powdercoat|surcharge|colour|deposit|partial invoice|discount|saving|pelmet|cassette|\bhandle\b(?! side)|accessor|install(ation)? only|removal|travel|\bmotor\b|\bremote\b|charger|hub/i;
+const SKIP = /closer|build.?out|pet door|lock ?guard|stop bead|powdercoat|surcharge|colour|deposit|partial invoice|discount|saving|pelmet|cassette|\bhandle\b(?! side)|accessor|install(ation)? only|removal|travel|\bmotor\b|\bremote\b|charger|hub|door lock\b|smart lock/i;
+
+// Doors count per panel: centre closing or a pair = 2, double stacking = 2, double stacking centre closing = 4.
+export function doorPanels(name = '') {
+  const n = name.toLowerCase();
+  const centre = /cent(re|er) ?clos|\(pair\)|\bpair\b|french|double door/.test(n);
+  const stack = /double ?stack/.test(n);
+  return (centre ? 2 : 1) * (stack ? 2 : 1);
+}
 
 // Same rules as the Monday refresh's units.py. Name based, as ServiceM8 line items carry the product name.
 export function classifyUnit(name = '') {
@@ -70,8 +78,9 @@ export function buildLive(allJobs = [], allMaterials = []) {
     const accepted = day(j.work_order_date);
     if (!accepted) continue;
     const type = classifyUnit(m.name || '');
-    const qty = parseFloat(m.quantity) || 0;
+    let qty = parseFloat(m.quantity) || 0;
     if (!type || qty <= 0) continue;
+    if (type.endsWith('doors')) qty *= doorPanels(m.name || '');
     unitsByDay[accepted] = unitsByDay[accepted] || {};
     unitsByDay[accepted][type] = (unitsByDay[accepted][type] || 0) + qty;
   }
