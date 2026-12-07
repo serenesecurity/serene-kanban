@@ -85,7 +85,38 @@ export function buildLive(allJobs = [], allMaterials = []) {
     unitsByDay[accepted][type] = (unitsByDay[accepted][type] || 0) + qty;
   }
 
-  return { revenueByDay, invoicesByDay, unitsByDay, unclassified: topUnclassified(allMaterials, jobsById), syncedAt: new Date().toISOString() };
+  return { revenueByDay, invoicesByDay, unitsByDay, jobs: buildJobs(allJobs), unclassified: topUnclassified(allMaterials, jobsById), syncedAt: new Date().toISOString() };
+}
+
+// Per job value for the job margin table. A job and its deposit jobs (2239A, 2222B) are one job.
+// invoiced: every invoice counted as revenue (same rule as above). toInvoice: what is left on an open job.
+const JOBS_SINCE = '2026-09-01';
+export function buildJobs(allJobs = []) {
+  const out = {};
+  const baseOf = (j) => String(j.generated_job_id || '').replace(/[A-Za-z]+$/, '');
+  const recentBases = new Set(allJobs.filter((j) => isActive(j) && [j.work_order_date, j.invoice_date, j.completion_date].some((d) => (day(d) || '') >= JOBS_SINCE)).map(baseOf));
+  for (const j of allJobs) {
+    if (!isActive(j)) continue;
+    const id = String(j.generated_job_id || '');
+    const base = baseOf(j);
+    if (!base || base === '64' || base === '399' || !recentBases.has(base)) continue;
+    const isBase = base === id;
+    const rec = out[base] || (out[base] = { job: base, suburb: '', status: '', completed: null, invoiced: 0, toInvoice: 0 });
+    const amt = parseFloat(j.total_invoice_amount || 0) / 1.1;
+    const sent = truthy(j.invoice_sent) || Boolean(day(j.invoice_sent_stamp));
+    const invoicedNow = Boolean(day(j.invoice_date)) && (j.status === 'Completed' || sent);
+    if (invoicedNow) rec.invoiced += amt;
+    if (isBase) {
+      rec.status = j.status; rec.suburb = j.geo_city || ''; rec.completed = j.status === 'Completed' ? day(j.completion_date) || day(j.invoice_date) : null;
+      if (!invoicedNow && j.status === 'Work Order') rec.toInvoice += amt;
+    }
+  }
+  for (const k of Object.keys(out)) {
+    const r = out[k];
+    if (!['Work Order', 'Completed'].includes(r.status)) { delete out[k]; continue; }
+    r.invoiced = Math.round(r.invoiced * 100) / 100; r.toInvoice = Math.round(r.toInvoice * 100) / 100;
+  }
+  return out;
 }
 
 export function createReport(dataDir) {
