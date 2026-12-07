@@ -84,6 +84,23 @@
     </section>
 
     <section>
+      <h2>Job margin</h2>
+      <p class="rp-note">Each job’s value against that job’s own product order and parts, so timing doesn’t skew it. Value is everything invoiced on the job, deposits included, plus anything still to invoice. Jobs ordered from 16 November onwards. Open jobs can still change.</p>
+      <div class="rp-cards" id="jcards" style="margin-bottom:12px"></div>
+      <div class="rp-bar">
+        <select id="jfilter" aria-label="Show jobs">
+          <option value="completed">Completed jobs</option>
+          <option value="open">Open jobs</option>
+          <option value="all">All jobs</option>
+        </select>
+      </div>
+      <div class="rp-scroll"><table>
+        <thead><tr><th>Job</th><th>Suburb</th><th>Status</th><th class="num">Job value</th><th class="num">Still to invoice</th><th class="num">Products</th><th class="num">Parts</th><th class="num">Gross profit</th><th class="num">Margin</th><th>Check</th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table></div>
+    </section>
+
+    <section>
       <h2>Week by week</h2>
       <p class="rp-note">Revenue is what was invoiced that week. Costs are what was ordered that week, so a single week swings with timing. Full cost history starts the week of 16 November and grows each Monday.</p>
       <div class="rp-scroll"><table>
@@ -132,6 +149,7 @@
         <li>Stock: general orders (jobs 64 and 399) that end up on jobs, such as screws, rollers and lock cylinders.</li>
         <li>Equipment: tools and gear such as the compressor. Shown, but left out of gross profit.</li>
         <li>Gross profit: revenue minus products, parts and stock. Margin: gross profit as a share of revenue.</li>
+        <li>Job margin: a job’s value ex GST (all its invoices, deposits included, plus anything still to invoice) minus that job’s product order and parts. Stock and equipment are not split across jobs. A job is flagged below 20%.</li>
         <li>Estimates: one off purchases (Bunnings, tool shops) priced from online listings, ex GST, until you set the real price.</li>
       </ul>
     </details>
@@ -251,6 +269,57 @@
     }
   }
 
+  // Job margin: a job's value (invoiced plus still to invoice) against its own orders and parts.
+  function jobMargins(c) {
+    const lj = (state.live && state.live.jobs) || {};
+    const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
+    const ids = new Set(c.orders.map((o) => String(o.job)));
+    return [...ids].filter((id) => lj[id]).map((id) => {
+      const j = lj[id];
+      const o = c.orders.filter((x) => String(x.job) === id);
+      const p = c.register.filter((x) => String(x.job) === id && x.category === 'Job materials');
+      const products = sum(o.map((x) => x.cost_ex_gst)), parts = sum(p.map((x) => x.total));
+      const value = j.invoiced + j.toInvoice, gp = value - products - parts;
+      const unpriced = o.filter((x) => x.cost_ex_gst == null).length + p.filter((x) => x.total == null).length;
+      const checks = [];
+      if (unpriced) checks.push(unpriced + (unpriced === 1 ? ' item' : ' items') + ' unpriced');
+      if (!value) checks.push('Nothing invoiced or quoted');
+      else if (gp < 0) checks.push('Costs more than it sells for');
+      else if (gp / value < 0.2) checks.push('Low margin');
+      return { id, ...j, value, products, parts, gp, margin: value ? gp / value : null, unpriced, checks, done: j.status === 'Completed' };
+    }).sort((a, b) => (b.completed || '9999').localeCompare(a.completed || '9999') || Number(b.id) - Number(a.id));
+  }
+
+  function renderJobs(c) {
+    const rows = jobMargins(c);
+    const sum = (a) => a.reduce((s, v) => s + (Number(v) || 0), 0);
+    const cards = $('jcards'); cards.replaceChildren();
+    const card = (label, val, sub, cls) => { const k = el('div', null, 'rp-card'); k.append(el('div', label, 'lbl'), el('div', val, 'val' + (cls ? ' ' + cls : ''))); if (sub) k.append(el('div', sub, 'sub')); cards.append(k); };
+    const done = rows.filter((r) => r.done && !r.unpriced);
+    const dv = sum(done.map((r) => r.value)), dg = sum(done.map((r) => r.gp));
+    const dm = dv ? dg / dv : null;
+    card('Margin, completed jobs', pct(dm), done.length + (done.length === 1 ? ' job' : ' jobs') + ' fully priced', dm != null && dm < 0.35 ? 'warn' : 'good');
+    card('Gross profit, completed jobs', money(dg), 'On ' + money(dv) + ' of work');
+    const open = rows.filter((r) => !r.done);
+    const ov = sum(open.map((r) => r.value)), og = sum(open.map((r) => r.gp));
+    card('Margin, open jobs', pct(ov ? og / ov : null), open.length + (open.length === 1 ? ' job' : ' jobs') + ' in progress', ov && og / ov < 0.35 ? 'warn' : 'good');
+    const flagged = rows.filter((r) => r.checks.length && !r.checks.every((x) => x.endsWith('unpriced')));
+    card('Jobs to check', String(flagged.length), flagged.length ? 'Job ' + flagged.slice(0, 3).map((r) => r.id).join(', ') : 'None below 20%', flagged.length ? 'bad' : 'good');
+
+    const mode = $('jfilter').value;
+    const tb = $('jobs'); tb.replaceChildren();
+    const shown = rows.filter((r) => mode === 'all' || (mode === 'completed' ? r.done : !r.done));
+    if (!shown.length) { const tr = tb.insertRow(); const x = td(tr, 'No jobs to show yet.', 'rp-empty'); x.colSpan = 10; return; }
+    shown.forEach((r) => {
+      const tr = tb.insertRow();
+      td(tr, r.id); td(tr, r.suburb || '—'); td(tr, r.done ? 'Completed ' + (r.completed ? day(r.completed) : '') : 'Open');
+      td(tr, money(r.value), 'num'); td(tr, r.toInvoice ? money(r.toInvoice) : '—', 'num');
+      td(tr, money(r.products), 'num'); td(tr, money(r.parts), 'num');
+      td(tr, money(r.gp), 'num' + (r.gp < 0 ? ' bad' : '')); td(tr, pct(r.margin), 'num' + (r.margin != null && r.margin < 0.2 ? ' bad' : ''));
+      td(tr, r.checks.join(' · ') || 'OK', r.checks.length ? (r.checks.every((x) => x.endsWith('unpriced')) ? 'warn' : 'bad') : 'good');
+    });
+  }
+
   function render() {
     const c = compute(state);
     $('updated').textContent = state.updatedAt ? 'Data refreshed ' + new Date(state.updatedAt).toLocaleString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'No data yet';
@@ -286,6 +355,8 @@
         const t = td(tr, all ? String(all) : '—', 'num'); t.style.fontWeight = '600';
       });
     }
+
+    renderJobs(c);
 
     const wb = $('weeks'); wb.replaceChildren();
     c.weeks.slice().reverse().forEach((w) => {
@@ -331,6 +402,7 @@
   }
 
   $('filter').addEventListener('change', () => state && render());
+  $('jfilter').addEventListener('change', () => state && render());
   document.querySelectorAll('#periods button').forEach((b) => b.addEventListener('click', () => {
     period = b.dataset.p;
     document.querySelectorAll('#periods button').forEach((x) => x.classList.toggle('active', x === b));
