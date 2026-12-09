@@ -64,8 +64,10 @@ async function init() {
     allJobs = j;
     document.getElementById('loading').classList.add('hidden');
     document.getElementById('board').classList.remove('hidden');
-    setView('schedule');
+    setView(location.pathname.replace(/\/+$/, '') === '/callbacks' ? 'callbacks' : 'schedule');
     connectSSE();
+    refreshCallbackCount();
+    setInterval(() => { if (currentView === 'callbacks') renderCallbacks(); }, 60 * 1000);
   } catch (err) {
     console.error('Init error:', err);
     showToast('Failed to load data', 'error');
@@ -83,6 +85,7 @@ function setView(view) {
   document.getElementById('schedule-view').classList.add('hidden');
   document.getElementById('orders-view').classList.add('hidden');
   document.getElementById('actions-view').classList.add('hidden');
+  document.getElementById('callbacks-view').classList.add('hidden');
 
   if (view === 'schedule') {
     document.getElementById('schedule-view').classList.remove('hidden');
@@ -93,6 +96,9 @@ function setView(view) {
   } else if (view === 'actions') {
     document.getElementById('actions-view').classList.remove('hidden');
     loadActions();
+  } else if (view === 'callbacks') {
+    document.getElementById('callbacks-view').classList.remove('hidden');
+    loadCallbacks();
   } else {
     document.getElementById('board').classList.remove('hidden');
     renderBoard();
@@ -447,6 +453,23 @@ function connectSSE() {
     const { uuid } = JSON.parse(e.data);
     allJobs = allJobs.filter(j => j.uuid !== uuid);
     renderBoard();
+  });
+
+  const onCallback = e => {
+    const item = JSON.parse(e.data);
+    const idx = allCallbacks.findIndex(c => c.id === item.id);
+    if (idx >= 0) allCallbacks[idx] = item; else allCallbacks.push(item);
+    updateCallbackCount();
+    if (currentView === 'callbacks') renderCallbacks();
+    if (e.type === 'callback_added' && !item.doneAt) showToast(`New callback: ${item.name}`);
+  };
+  es.addEventListener('callback_added', onCallback);
+  es.addEventListener('callback_updated', onCallback);
+  es.addEventListener('callback_removed', e => {
+    const { id } = JSON.parse(e.data);
+    allCallbacks = allCallbacks.filter(c => c.id !== id);
+    updateCallbackCount();
+    if (currentView === 'callbacks') renderCallbacks();
   });
 
   es.addEventListener('sync_complete', async e => {
@@ -2839,6 +2862,201 @@ async function deleteAction(id) {
     allActions = allActions.filter(a => a.id !== id);
     renderActions();
     showToast('Action deleted');
+  } catch {
+    showToast('Failed to delete', 'error');
+  }
+}
+
+// --- Callbacks ---
+let allCallbacks = [];
+let callbacksFilter = 'open';
+
+async function refreshCallbackCount() {
+  try {
+    const data = await fetch('/api/callbacks').then(r => r.json());
+    allCallbacks = data.items || [];
+    updateCallbackCount();
+  } catch {}
+}
+
+function updateCallbackCount() {
+  const n = allCallbacks.filter(c => !c.doneAt).length;
+  const el = document.getElementById('callbacks-count');
+  if (!el) return;
+  el.textContent = n;
+  el.style.display = n ? 'inline-block' : 'none';
+}
+
+async function loadCallbacks() {
+  const body = document.getElementById('callbacks-body');
+  if (!allCallbacks.length) body.innerHTML = '<p style="color:#64748b;text-align:center;padding:40px;">Loading...</p>';
+  try {
+    const data = await fetch('/api/callbacks').then(r => r.json());
+    allCallbacks = data.items || [];
+    updateCallbackCount();
+    renderCallbacks();
+  } catch {
+    body.innerHTML = '<p style="color:#ef4444;text-align:center;padding:40px;">Failed to load callbacks</p>';
+  }
+}
+
+function setCallbacksFilter(f) {
+  callbacksFilter = f;
+  renderCallbacks();
+}
+
+function waitLabel(iso) {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+  if (mins < 60) return { text: mins < 2 ? 'just now' : `${mins}m`, cls: 'cb-wait-ok' };
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return { text: `${hrs}h`, cls: hrs >= 2 ? 'cb-wait-late' : 'cb-wait-soon' };
+  return { text: `${Math.round(hrs / 24)}d`, cls: 'cb-wait-late' };
+}
+
+const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Missed call', manual: 'Added' };
+
+function renderCallbacks() {
+  const body = document.getElementById('callbacks-body');
+  const open = allCallbacks.filter(c => !c.doneAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const done = allCallbacks.filter(c => c.doneAt).sort((a, b) => b.doneAt.localeCompare(a.doneAt)).slice(0, 50);
+  const items = callbacksFilter === 'open' ? open : done;
+
+  let html = '<div class="orders-topbar">';
+  html += '<div class="orders-filter-group">';
+  html += `<button class="orders-filter-btn ${callbacksFilter === 'open' ? 'active' : ''}" onclick="setCallbacksFilter('open')">To Call <span class="orders-filter-count">${open.length}</span></button>`;
+  html += `<button class="orders-filter-btn ${callbacksFilter === 'done' ? 'active' : ''}" onclick="setCallbacksFilter('done')">Done</button>`;
+  html += '</div>';
+  html += '<div class="orders-topbar-actions" style="margin-left:auto;">';
+  html += `<button class="orders-btn orders-btn-primary" onclick="showCallbackModal()">+ Add Callback</button>`;
+  html += '</div></div>';
+
+  if (!items.length) {
+    html += `<div class="orders-empty">${callbacksFilter === 'open' ? 'Nobody waiting. Nice work.' : 'No completed callbacks yet.'}</div>`;
+    body.innerHTML = html;
+    return;
+  }
+
+  html += '<div class="actions-list">';
+  for (const c of items) {
+    const w = waitLabel(c.createdAt);
+    const last = c.messages[c.messages.length - 1] || {};
+    html += `<div class="cb-card${c.doneAt ? ' cb-card-done' : ''}">`;
+    html += '<div class="cb-top">';
+    html += `<span class="cb-name">${esc(c.name)}</span>`;
+    if (c.company && c.company !== c.name) html += `<span class="cb-company">${esc(c.company)}</span>`;
+    if (!c.known) html += '<span class="cb-tag cb-tag-new">New contact</span>';
+    if (!c.doneAt) html += `<span class="cb-wait ${w.cls}">${w.text}</span>`;
+    html += '</div>';
+
+    html += `<div class="cb-meta">${esc(CB_SOURCE[last.source] || '')}${c.messages.length > 1 ? ` · ${c.messages.length} messages` : ''}${last.subject ? ` · ${esc(last.subject)}` : ''}</div>`;
+    if (last.text) html += `<div class="cb-msg">${esc(last.text)}</div>`;
+
+    if (c.jobs.length) {
+      html += '<div class="cb-jobs">';
+      for (const j of c.jobs) {
+        html += `<a class="cb-job" href="https://go.servicem8.com/job/${encodeURIComponent(j.jobId)}" target="_blank" rel="noopener">`;
+        html += `<span class="cb-job-id">#${esc(j.jobId)}</span> ${esc(j.address || '')}<span class="cb-job-status">${esc(j.queue || j.status)}</span></a>`;
+      }
+      html += '</div>';
+    }
+
+    if (c.doneAt) {
+      const d = new Date(c.doneAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      html += `<div class="action-item-donedate">Called ${d}${c.outcome ? ` · ${esc(c.outcome)}` : ''}</div>`;
+    }
+
+    html += '<div class="cb-actions">';
+    if (!c.doneAt) {
+      for (const p of c.phones) html += `<a class="cb-btn cb-btn-call" href="tel:${p.replace(/\s/g, '')}">📞 ${esc(p)}</a>`;
+      if (!c.phones.length && c.email) html += `<a class="cb-btn cb-btn-call" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>`;
+      html += `<button class="cb-btn cb-btn-done" onclick="markCallbackDone('${c.id}')">Done</button>`;
+    } else {
+      html += `<button class="orders-act-btn orders-act-unorder" onclick="reopenCallback('${c.id}')">Reopen</button>`;
+      html += `<button class="orders-act-btn orders-act-delete" onclick="deleteCallback('${c.id}')">Delete</button>`;
+    }
+    html += '</div></div>';
+  }
+  html += '</div>';
+  body.innerHTML = html;
+}
+
+function showCallbackModal() {
+  document.getElementById('cb-name-input').value = '';
+  document.getElementById('cb-phone-input').value = '';
+  document.getElementById('cb-note-input').value = '';
+  document.getElementById('callbacks-modal-backdrop').style.display = 'flex';
+  setTimeout(() => document.getElementById('cb-name-input').focus(), 50);
+}
+
+function closeCallbackModal(e) {
+  if (e && e.target !== document.getElementById('callbacks-modal-backdrop')) return;
+  document.getElementById('callbacks-modal-backdrop').style.display = 'none';
+}
+
+async function submitCallback() {
+  const name = document.getElementById('cb-name-input').value.trim();
+  const phone = document.getElementById('cb-phone-input').value.trim();
+  const note = document.getElementById('cb-note-input').value.trim();
+  if (!name && !phone) { showToast('Enter a name or phone number', 'error'); return; }
+  const btn = document.getElementById('cb-save-btn');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/callbacks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, phone, note }),
+    });
+    if (!res.ok) throw new Error();
+    const item = await res.json();
+    const idx = allCallbacks.findIndex(c => c.id === item.id);
+    if (idx >= 0) allCallbacks[idx] = item; else allCallbacks.push(item);
+    callbacksFilter = 'open';
+    updateCallbackCount();
+    renderCallbacks();
+    document.getElementById('callbacks-modal-backdrop').style.display = 'none';
+    showToast('Callback added');
+  } catch {
+    showToast('Failed to add callback', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function patchCallback(id, patch, msg) {
+  try {
+    const res = await fetch(`/api/callbacks/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw new Error();
+    const item = await res.json();
+    const idx = allCallbacks.findIndex(c => c.id === id);
+    if (idx >= 0) allCallbacks[idx] = item;
+    updateCallbackCount();
+    renderCallbacks();
+    showToast(msg);
+  } catch {
+    showToast('Failed to update', 'error');
+  }
+}
+
+function markCallbackDone(id) {
+  const outcome = prompt('Outcome (optional), e.g. booked measure Tue');
+  if (outcome === null) return;
+  patchCallback(id, { done: true, outcome }, 'Marked as called');
+}
+
+function reopenCallback(id) {
+  patchCallback(id, { done: false }, 'Callback reopened');
+}
+
+async function deleteCallback(id) {
+  if (!confirm('Delete this callback?')) return;
+  try {
+    await fetch(`/api/callbacks/${id}`, { method: 'DELETE' });
+    allCallbacks = allCallbacks.filter(c => c.id !== id);
+    renderCallbacks();
   } catch {
     showToast('Failed to delete', 'error');
   }

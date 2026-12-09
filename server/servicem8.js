@@ -33,6 +33,15 @@ export function createServiceM8Client(apiKey) {
     fetchCompanyName(uuid) {
       return request(`/company/${uuid}.json`).then((c) => c.name || '');
     },
+    fetchAllContacts() {
+      return request('/companycontact.json');
+    },
+    addJobNote(jobUuid, note) {
+      return request('/note.json', {
+        method: 'POST',
+        body: JSON.stringify({ related_object: 'job', related_object_uuid: jobUuid, note }),
+      });
+    },
     fetchAllJobMaterials() {
       return request('/jobmaterial.json');
     },

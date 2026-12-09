@@ -24,6 +24,7 @@ import { isCanbraxJob, canbraxDeliveryDate } from './canbrax.js';
 import { readFileSync as readF, writeFileSync as writeF } from 'fs';
 import { createAuth } from './auth.js';
 import { createReport } from './report.js';
+import { createCallbacks } from './callbacks.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -68,6 +69,14 @@ const sse = createSSEManager();
 const sm8 = createServiceM8Client(process.env.SERVICEM8_API_KEY);
 const cache = createCache(join(dataDir, 'kanban-cache.json'));
 const sync = createSyncManager(sm8, cache, sse, report.setLive);
+
+// --- Callbacks (clients waiting on a call back) ---
+const callbacks = createCallbacks({
+  dataDir, sm8, cache, sse,
+  ownEmails: (process.env.OWN_EMAILS || '').split(','),
+  ownPhones: (process.env.OWN_PHONES || '0493860687').split(','),
+});
+callbacks.routes(app);
 
 // --- SSE endpoint ---
 app.get('/api/events', (req, res) => {
