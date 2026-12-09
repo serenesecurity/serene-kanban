@@ -2913,7 +2913,7 @@ function waitLabel(iso) {
   return { text: `${Math.round(hrs / 24)}d`, cls: 'cb-wait-late' };
 }
 
-const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Missed call', manual: 'Added' };
+const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Call or SMS', manual: 'Added' };
 
 function renderCallbacks() {
   const body = document.getElementById('callbacks-body');
