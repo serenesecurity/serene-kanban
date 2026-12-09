@@ -11,7 +11,9 @@ import { join } from 'path';
 
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 // Australian numbers: 04xx xxx xxx, +61 4xx xxx xxx, (07) xxxx xxxx, 07 xxxx xxxx
-const PHONE_RE = /(?:\+?61[\s-]?|0)[2-478](?:[\s-]?\d){8}/g;
+const PHONE_RE = /(?:\+?61[\s-]?(?:\(0\)\s?)?|\(0|0)[2-478]\)?(?:[\s-]?\d){8}/g;
+// Invisible characters the iPhone adds around copied numbers
+const INVISIBLE_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
 const JOB_RE = /(?:job\s*(?:no\.?|number|#)?\s*|#)(\d{2,6}[A-Za-z]?)\b/gi;
 
 export function digits(s) {
@@ -19,8 +21,10 @@ export function digits(s) {
 }
 
 // Last 9 digits identify an Australian number regardless of 0 / +61 prefix.
+// 8 digit numbers are Brisbane landlines saved without the 07 area code.
 export function phoneKey(s) {
   const d = digits(s);
+  if (d.length === 8) return '7' + d;
   return d.length >= 9 ? d.slice(-9) : '';
 }
 
@@ -171,7 +175,8 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
 
   async function intake(body) {
     let source = ['email', 'sms', 'call', 'manual'].includes(body.source) ? body.source : 'email';
-    let rawText = String(body.text || body.message || '');
+    let rawText = String(body.text || body.message || '').replace(INVISIBLE_RE, '');
+    if (body.phone) body = { ...body, phone: String(body.phone).replace(INVISIBLE_RE, '') };
     // Clipboard holding only a phone number = a missed call copied from Recents
     if (source !== 'email' && /^[\s+()\d-]+$/.test(rawText) && phoneKey(rawText)) {
       body = { ...body, phone: body.phone || rawText.trim() };
