@@ -266,6 +266,11 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
         if (!body.text && !body.message && !body.phone && !body.email && !body.from_email) {
           return res.status(400).json({ error: 'text, phone or email required' });
         }
+        if (body.source === 'call' && body.phone) {
+          const d = digits(body.phone);
+          const ok = (d.length === 10 && d.startsWith('0')) || (d.length === 11 && d.startsWith('61'));
+          if (!ok) return res.status(400).json({ error: `Check the number: ${body.phone} is not 10 digits` });
+        }
         const out = await intake(body);
         res.json({ ok: true, id: out.item.id, merged: out.merged, name: out.item.name, jobs: out.item.jobs.length });
       } catch (err) {
