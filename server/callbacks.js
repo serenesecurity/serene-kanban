@@ -1,0 +1,317 @@
+// Callbacks: one list of clients waiting on a call back from David.
+// Items arrive three ways:
+//   1. Make.com (forwarded email via mailhook) -> POST /api/callbacks/intake with x-api-key
+//   2. iPhone Shortcut / any machine            -> same endpoint
+//   3. "+ Add Callback" on the board            -> POST /api/callbacks
+// Each item is matched against ServiceM8 contacts and open jobs so David
+// sees the client's jobs (with links) on the card.
+import { readFileSync, writeFileSync } from 'fs';
+import { randomUUID } from 'crypto';
+import { join } from 'path';
+
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
+// Australian numbers: 04xx xxx xxx, +61 4xx xxx xxx, (07) xxxx xxxx, 07 xxxx xxxx
+const PHONE_RE = /(?:\+?61[\s-]?|0)[2-478](?:[\s-]?\d){8}/g;
+const JOB_RE = /(?:job\s*(?:no\.?|number|#)?\s*|#)(\d{2,6}[A-Za-z]?)\b/gi;
+
+export function digits(s) {
+  return String(s || '').replace(/\D/g, '');
+}
+
+// Last 9 digits identify an Australian number regardless of 0 / +61 prefix.
+export function phoneKey(s) {
+  const d = digits(s);
+  return d.length >= 9 ? d.slice(-9) : '';
+}
+
+export function formatPhone(s) {
+  const k = phoneKey(s);
+  if (!k) return String(s || '').trim();
+  const local = '0' + k;
+  return local.startsWith('04')
+    ? `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`
+    : `${local.slice(0, 2)} ${local.slice(2, 6)} ${local.slice(6)}`;
+}
+
+// Pull the original sender out of a forwarded email body.
+// Looks for the first "From:" header line inside the text.
+export function parseForwarded(text = '') {
+  const m = String(text).match(/^\s*>?\s*\*?From:\*?\s*(.+)$/im);
+  if (!m) return null;
+  const line = m[1].trim();
+  const email = (line.match(EMAIL_RE) || [])[0] || '';
+  let name = line.replace(/<[^>]*>/, '').replace(EMAIL_RE, '').replace(/[\[\]"'()]/g, '').replace(/mailto:/i, '').trim();
+  if (!name || name.includes('@')) name = '';
+  return { name, email: email.toLowerCase() };
+}
+
+// Strip forwarding headers and quoted history so the card shows the client's words.
+export function cleanMessage(text = '') {
+  let t = String(text).replace(/\r/g, '');
+  let note = '';
+  const fwd = t.search(/^-{2,}\s*Forwarded message\s*-{2,}|^Begin forwarded message:|^-{2,}\s*Original Message/im);
+  if (fwd >= 0) { note = t.slice(0, fwd).trim(); t = t.slice(fwd); }
+  t = t
+    .split('\n')
+    .filter((l) => !/^\s*-{2,}\s*Forwarded message/i.test(l))
+    .filter((l) => !/^Begin forwarded message:/i.test(l))
+    .filter((l) => !/^\s*\*?(From|Sent|Date|To|Cc|Subject):\*?\s/i.test(l))
+    .join('\n');
+  // Cut at the start of older quoted replies
+  const cut = t.search(/^On .+wrote:\s*$|^_{5,}/im);
+  if (cut > 0) t = t.slice(0, cut);
+  t = t.replace(/\n{3,}/g, '\n\n').trim();
+  if (note) t = `[Your note] ${note}\n\n${t}`.trim();
+  return t.slice(0, 1500);
+}
+
+export function findPhones(text = '') {
+  const seen = new Set();
+  const out = [];
+  for (const m of String(text).matchAll(PHONE_RE)) {
+    const k = phoneKey(m[0]);
+    if (k && !seen.has(k)) { seen.add(k); out.push(formatPhone(m[0])); }
+  }
+  return out;
+}
+
+export function findJobNumbers(text = '') {
+  return [...new Set([...String(text).matchAll(JOB_RE)].map((m) => m[1].toUpperCase()))];
+}
+
+function brisbaneNow() {
+  return new Date().toLocaleString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownPhones = [] }) {
+  const path = join(dataDir, 'callbacks.json');
+  let data = { items: [] };
+  try { data = JSON.parse(readFileSync(path, 'utf-8')); } catch {}
+  const save = () => writeFileSync(path, JSON.stringify(data), 'utf-8');
+  const own = new Set(ownEmails.map((e) => e.toLowerCase().trim()).filter(Boolean));
+  const ownPhoneKeys = new Set(ownPhones.map(phoneKey).filter(Boolean));
+
+  // ServiceM8 contacts, refreshed at most every 10 minutes
+  let contacts = { at: 0, list: [] };
+  async function getContacts() {
+    if (Date.now() - contacts.at < 10 * 60 * 1000 && contacts.list.length) return contacts.list;
+    const [people, companies] = await Promise.all([
+      sm8.fetchAllContacts().catch(() => []),
+      sm8.fetchAllCompanies().catch(() => []),
+    ]);
+    const names = new Map(companies.map((c) => [c.uuid, c.name || '']));
+    const list = [];
+    for (const p of people) {
+      if (String(p.active) === '0' || !p.company_uuid) continue;
+      list.push({
+        company_uuid: p.company_uuid,
+        company: names.get(p.company_uuid) || '',
+        name: [p.first, p.last].filter(Boolean).join(' ').trim(),
+        email: String(p.email || '').toLowerCase().trim(),
+        phones: [p.mobile, p.phone].map(phoneKey).filter(Boolean),
+      });
+    }
+    for (const c of companies) {
+      if (String(c.active) === '0') continue;
+      const email = String(c.email || '').toLowerCase().trim();
+      const phones = [c.mobile, c.phone].map(phoneKey).filter(Boolean);
+      if (email || phones.length) list.push({ company_uuid: c.uuid, company: c.name || '', name: '', email, phones });
+    }
+    contacts = { at: Date.now(), list };
+    return list;
+  }
+
+  function jobSummary(j) {
+    return {
+      uuid: j.uuid,
+      jobId: j.generated_job_id || '',
+      address: (j.job_address || '').split('\n')[0],
+      status: j.status || '',
+      queue: j.queue_name || '',
+    };
+  }
+
+  async function match({ email, phones, text }) {
+    const jobs = cache.getJobs().filter((j) => j.generated_job_id && j.generated_job_id !== 'SAMPLE');
+    let contact = null;
+    try {
+      const list = await getContacts();
+      const keys = phones.map(phoneKey).filter(Boolean);
+      contact =
+        (email && list.find((c) => c.email && c.email === email)) ||
+        list.find((c) => c.phones.some((p) => keys.includes(p))) ||
+        null;
+    } catch (err) {
+      console.error('Callback contact lookup failed:', err.message);
+    }
+
+    const mentioned = findJobNumbers(text);
+    const byNumber = jobs.filter((j) => mentioned.includes(String(j.generated_job_id).toUpperCase()));
+    const companyUuid = contact?.company_uuid || byNumber[0]?.company_uuid || '';
+    const clientJobs = companyUuid ? jobs.filter((j) => j.company_uuid === companyUuid) : [];
+
+    // Mentioned jobs first, then the rest of the client's open jobs
+    const ordered = [...byNumber, ...clientJobs.filter((j) => !byNumber.includes(j))];
+    return {
+      contact,
+      company: contact?.company || byNumber[0]?.company_name || '',
+      jobs: ordered.slice(0, 8).map(jobSummary),
+      pinnedJob: byNumber.length === 1 ? byNumber[0] : clientJobs.length === 1 ? clientJobs[0] : null,
+    };
+  }
+
+  async function noteOnJob(job, line) {
+    if (!job || process.env.CALLBACK_SM8_NOTES === 'off') return;
+    try {
+      await sm8.addJobNote(job.uuid, line);
+    } catch (err) {
+      console.error('Callback job note failed:', err.message);
+    }
+  }
+
+  async function intake(body) {
+    let source = ['email', 'sms', 'call', 'manual'].includes(body.source) ? body.source : 'email';
+    let rawText = String(body.text || body.message || '');
+    // Clipboard holding only a phone number = a missed call copied from Recents
+    if (source !== 'email' && /^[\s+()\d-]+$/.test(rawText) && phoneKey(rawText)) {
+      body = { ...body, phone: body.phone || rawText.trim() };
+      rawText = '';
+      source = 'call';
+    }
+    const subject = String(body.subject || '').replace(/^\s*(fwd?|fw):\s*/i, '').trim();
+
+    // Who is it really from? Forwarded header wins over the forwarder.
+    let name = String(body.name || body.from_name || '').trim();
+    let email = String(body.email || body.from_email || '').toLowerCase().trim();
+    const fwd = parseForwarded(rawText);
+    if (fwd && (fwd.email || fwd.name) && !own.has(fwd.email)) {
+      if (fwd.email) email = fwd.email;
+      if (fwd.name) name = fwd.name;
+    }
+    if (own.has(email)) email = '';
+
+    const message = cleanMessage(rawText);
+    const phones = [...new Set([body.phone, ...findPhones(message)].filter(Boolean).map(formatPhone))]
+      .filter((p) => !ownPhoneKeys.has(phoneKey(p)));
+
+    const m = await match({ email, phones, text: `${subject}\n${message}` });
+    if (!name) name = m.contact?.name || m.company || '';
+    if (!phones.length && m.contact?.phones?.length) phones.push(formatPhone(m.contact.phones[0]));
+
+    const entry = { at: new Date().toISOString(), source, subject, text: message };
+
+    // Same person already waiting? Add to their card instead of a new one.
+    const keyPhones = phones.map(phoneKey);
+    const existing = data.items.find((i) => !i.doneAt && (
+      (email && i.email === email) ||
+      (keyPhones.length && i.phones.some((p) => keyPhones.includes(phoneKey(p))))
+    ));
+    if (existing) {
+      existing.messages.push(entry);
+      existing.updatedAt = entry.at;
+      for (const p of phones) if (!existing.phones.some((x) => phoneKey(x) === phoneKey(p))) existing.phones.push(p);
+      if (!existing.jobs.length && m.jobs.length) existing.jobs = m.jobs;
+      save();
+      sse.broadcast('callback_updated', existing);
+      return { item: existing, merged: true };
+    }
+
+    const item = {
+      id: randomUUID(),
+      name: name || (phones[0] ? 'Unknown caller' : 'Unknown sender'),
+      company: m.company,
+      email,
+      phones,
+      known: Boolean(m.contact || m.jobs.length),
+      jobs: m.jobs,
+      messages: [entry],
+      createdAt: entry.at,
+      updatedAt: entry.at,
+      doneAt: null,
+      outcome: '',
+    };
+    data.items.push(item);
+    save();
+    sse.broadcast('callback_added', item);
+    await noteOnJob(m.pinnedJob, `Callback requested ${brisbaneNow()} (${source}). See Callbacks on Serene Board.`);
+    return { item, merged: false };
+  }
+
+  function openItems() {
+    return data.items.filter((i) => !i.doneAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  // Plain text list for an SMS digest sent by Make.com
+  function digest() {
+    const open = openItems();
+    if (!open.length) return { count: 0, text: '' };
+    const now = Date.now();
+    const lines = open.map((i) => {
+      const hrs = Math.max(0, Math.round((now - new Date(i.createdAt)) / 36e5));
+      const wait = hrs < 1 ? 'new' : hrs < 24 ? `${hrs}h` : `${Math.round(hrs / 24)}d`;
+      const job = i.jobs[0] ? ` #${i.jobs[0].jobId}` : '';
+      return `${i.name}${job} ${i.phones[0] || i.email || ''} (${wait})`.replace(/\s+/g, ' ').trim();
+    });
+    return { count: open.length, text: `Callbacks waiting (${open.length}):\n${lines.join('\n')}` };
+  }
+
+  function routes(app) {
+    app.get('/api/callbacks', (_req, res) => res.json({ items: data.items }));
+
+    app.get('/api/callbacks/digest', (_req, res) => res.json(digest()));
+
+    app.post('/api/callbacks/intake', async (req, res) => {
+      try {
+        const body = req.body || {};
+        if (!body.text && !body.message && !body.phone && !body.email && !body.from_email) {
+          return res.status(400).json({ error: 'text, phone or email required' });
+        }
+        if (body.source === 'call' && body.phone) {
+          const d = digits(body.phone);
+          const ok = (d.length === 10 && d.startsWith('0')) || (d.length === 11 && d.startsWith('61'));
+          if (!ok) return res.status(400).json({ error: `Check the number: ${body.phone} is not 10 digits` });
+        }
+        const out = await intake(body);
+        res.json({ ok: true, id: out.item.id, merged: out.merged, name: out.item.name, jobs: out.item.jobs.length });
+      } catch (err) {
+        console.error('Callback intake failed:', err.message);
+        res.status(500).json({ error: 'Intake failed' });
+      }
+    });
+
+    // Manual add from the board
+    app.post('/api/callbacks', async (req, res) => {
+      const { name, phone, note } = req.body || {};
+      if (!name && !phone) return res.status(400).json({ error: 'name or phone required' });
+      try {
+        const out = await intake({ source: req.body.source === 'call' ? 'call' : 'manual', name, phone, text: note || '' });
+        res.json(out.item);
+      } catch (err) {
+        console.error('Callback add failed:', err.message);
+        res.status(500).json({ error: 'Add failed' });
+      }
+    });
+
+    app.patch('/api/callbacks/:id', (req, res) => {
+      const item = data.items.find((i) => i.id === req.params.id);
+      if (!item) return res.status(404).json({ error: 'Not found' });
+      if ('done' in req.body) item.doneAt = req.body.done ? new Date().toISOString() : null;
+      if ('outcome' in req.body) item.outcome = String(req.body.outcome || '').trim().slice(0, 500);
+      if ('name' in req.body && String(req.body.name).trim()) item.name = String(req.body.name).trim();
+      save();
+      sse.broadcast('callback_updated', item);
+      res.json(item);
+    });
+
+    app.delete('/api/callbacks/:id', (req, res) => {
+      const before = data.items.length;
+      data.items = data.items.filter((i) => i.id !== req.params.id);
+      if (data.items.length === before) return res.status(404).json({ error: 'Not found' });
+      save();
+      sse.broadcast('callback_removed', { id: req.params.id });
+      res.json({ ok: true });
+    });
+  }
+
+  return { routes, intake, digest };
+}

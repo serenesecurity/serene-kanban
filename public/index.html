@@ -4,14 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Serene Board</title>
-  <link rel="icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="apple-touch-icon" href="/favicon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Serene Board">
+  <meta name="theme-color" content="#0f1729">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <!-- Header -->
   <header id="header">
     <div class="header-brand">
-      <img src="logo.png" alt="Serene Security" class="header-logo">
+      <img src="/logo.png" alt="Serene Security" class="header-logo">
       <a href="https://measure-matrix-app-production.up.railway.app/follow-ups" class="nav-link">Follow-Ups</a>
       <a href="/report" class="nav-link">Report</a>
       <a href="/logout" class="nav-link">Sign out</a>
@@ -21,6 +25,7 @@
         <button class="view-btn active" data-view="schedule" onclick="setView('schedule')">Schedule</button>
         <button class="view-btn" data-view="orders" onclick="setView('orders')">Orders</button>
         <button class="view-btn" data-view="actions" onclick="setView('actions')">Actions</button>
+        <button class="view-btn" data-view="callbacks" onclick="setView('callbacks')">Callbacks <span id="callbacks-count" class="cb-count" style="display:none"></span></button>
       </div>
       <div class="filter-group" style="display:none">
         <button class="filter-btn" data-filter="all" onclick="setFilter('all')">All</button>
@@ -73,6 +78,41 @@
   <!-- Actions view -->
   <div id="actions-view" class="actions-view hidden">
     <div id="actions-body"></div>
+  </div>
+
+  <!-- Callbacks view -->
+  <div id="callbacks-view" class="actions-view hidden">
+    <div id="callbacks-body"></div>
+  </div>
+
+  <!-- Add Callback modal -->
+  <div id="callbacks-modal-backdrop" class="modal-backdrop" style="display:none" onclick="closeCallbackModal(event)">
+    <div class="modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div><h2 style="font-size:16px;margin-top:0;">Add Callback</h2></div>
+        <button class="modal-close" onclick="closeCallbackModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="orders-form">
+          <div class="orders-form-field">
+            <label class="orders-form-label">Name</label>
+            <input id="cb-name-input" type="text" class="orders-form-input" placeholder="e.g. Jane Smith" autocomplete="off">
+          </div>
+          <div class="orders-form-field">
+            <label class="orders-form-label">Phone</label>
+            <input id="cb-phone-input" type="tel" class="orders-form-input" placeholder="04xx xxx xxx" autocomplete="off">
+          </div>
+          <div class="orders-form-field">
+            <label class="orders-form-label">What's it about</label>
+            <textarea id="cb-note-input" class="orders-form-input" rows="3" placeholder="Paste the SMS or add a note. Job numbers like #412 get linked." style="resize:vertical;"></textarea>
+          </div>
+          <div class="orders-form-actions">
+            <button class="orders-btn orders-btn-secondary" onclick="closeCallbackModal()">Cancel</button>
+            <button class="orders-btn orders-btn-primary" id="cb-save-btn" onclick="submitCallback()">Add Callback</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Add Action modal -->
@@ -190,6 +230,6 @@
   <!-- Toast -->
   <div id="toast" class="toast" style="display:none"></div>
 
-  <script src="app.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>
