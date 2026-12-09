@@ -170,8 +170,14 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
   }
 
   async function intake(body) {
-    const source = ['email', 'sms', 'call', 'manual'].includes(body.source) ? body.source : 'email';
-    const rawText = String(body.text || body.message || '');
+    let source = ['email', 'sms', 'call', 'manual'].includes(body.source) ? body.source : 'email';
+    let rawText = String(body.text || body.message || '');
+    // Clipboard holding only a phone number = a missed call copied from Recents
+    if (source !== 'email' && /^[\s+()\d-]+$/.test(rawText) && phoneKey(rawText)) {
+      body = { ...body, phone: body.phone || rawText.trim() };
+      rawText = '';
+      source = 'call';
+    }
     const subject = String(body.subject || '').replace(/^\s*(fwd?|fw):\s*/i, '').trim();
 
     // Who is it really from? Forwarded header wins over the forwarder.
