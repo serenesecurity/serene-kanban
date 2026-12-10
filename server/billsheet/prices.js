@@ -213,11 +213,11 @@ export const PRICE_BOOK = {
 // Lock and cylinder adjustments, matched to what Canbrax is actually invoicing.
 // Hinged: Lockwood 8654 triple with NO cylinder = +$48 per door
 //   (proven on job 1690, INV 49814: $718 -> $766 and $509 -> $557).
-// Sliding: Lockwood 8653 triple +$69, less $10 for NO cylinder = +$59.
-//   Not yet seen on a Canbrax invoice, so these lines are marked "check".
+// Sliding: Lockwood 8653 triple with NO cylinder = +$59
+//   (proven on job 2257, INV 49910: every sliding door matched Canbrax's order form).
 export const LOCK_ADJUST = {
   'Lockwood 8654': { amount: 48, verified: true },
-  'Lockwood 8653': { amount: 59, verified: false },
+  'Lockwood 8653': { amount: 59, verified: true },
 };
 
 // Petway pet doors (supplied and fitted by Canbrax)
