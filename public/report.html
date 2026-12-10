@@ -102,9 +102,9 @@
 
     <section>
       <h2>Week by week</h2>
-      <p class="rp-note">Revenue is what was invoiced that week. Costs are what was ordered that week, so a single week swings with timing. Full cost history starts the week of 16 November and grows each Monday.</p>
+      <p class="rp-note">Revenue is what was invoiced that week. Products and parts are the costs of the jobs completed that week. Stock and equipment count when ordered. Cost history starts the week of 16 November.</p>
       <div class="rp-scroll"><table>
-        <thead><tr><th>Week</th><th class="num">Revenue</th><th class="num">Products ordered</th><th class="num">Parts</th><th class="num">Stock</th><th class="num">Gross profit</th><th class="num">Margin</th><th class="num">Equipment</th><th class="num">Unpriced items</th></tr></thead>
+        <thead><tr><th>Week</th><th class="num">Revenue</th><th class="num">Products</th><th class="num">Parts</th><th class="num">Stock</th><th class="num">Gross profit</th><th class="num">Margin</th><th class="num">Equipment</th><th class="num">Unpriced items</th></tr></thead>
         <tbody id="weeks"></tbody>
       </table></div>
     </section>
@@ -144,8 +144,9 @@
       <summary>How the numbers are worked out</summary>
       <ul>
         <li>Revenue: ServiceM8 invoices sent in the week, divided by 1.1 to remove GST. Deposits count in the week they are invoiced.</li>
-        <li>Products ordered: the total ex GST on each Canbrax order form (doors and window screens), and ServiceM8 catalogue purchase cost for BJs orders.</li>
-        <li>Parts: Kanban items ordered for customer jobs, at Darley (20 August 2026 list) and CommandeX prices.</li>
+        <li>Products: the total ex GST on each Canbrax order form (doors and window screens), and ServiceM8 catalogue purchase cost for BJs orders, counted in the week the job is marked Completed in ServiceM8.</li>
+        <li>Parts: Kanban items ordered for customer jobs, at Darley (20 August 2026 list) and CommandeX prices, also counted in the week the job is completed.</li>
+        <li>No order on file: a completed job with no supplier order in the report, for example a stock or install only job, or one ordered before 16 November.</li>
         <li>Stock: general orders (jobs 64 and 399) that end up on jobs, such as screws, rollers and lock cylinders.</li>
         <li>Equipment: tools and gear such as the compressor. Shown, but left out of gross profit.</li>
         <li>Gross profit: revenue minus products, parts and stock. Margin: gross profit as a share of revenue.</li>
@@ -178,6 +179,29 @@
   const liveRevenue = (lv, a, b) => Object.entries(lv.revenueByDay || {}).reduce((s, [k, v]) => s + (inRange(k, a, b) ? v : 0), 0);
   const liveInvoices = (lv, a, b) => Object.entries(lv.invoicesByDay || {}).reduce((s, [k, v]) => s + (inRange(k, a, b) ? v : 0), 0);
   const liveUnits = (lv, a, b) => { const t = {}; Object.entries(lv.unitsByDay || {}).forEach(([k, v]) => { if (inRange(k, a, b)) Object.entries(v).forEach(([c, n]) => { t[c] = (t[c] || 0) + n; }); }); return t; };
+  const mondayOf = (iso) => addDays(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  // Costs for a date range. Product orders and job parts count in the week their job was completed,
+  // so they sit against the work they paid for. Stock and equipment can't be tied to one job, so they
+  // count when ordered. Without live job data, everything falls back to the order date.
+  function costsIn(c, lv, a, b) {
+    const sum = (x) => x.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
+    const jobs = (lv && lv.jobs) || null;
+    const doneIn = (job) => { const j = jobs && jobs[String(job)]; return Boolean(j && j.status === 'Completed' && j.completed && inRange(j.completed, a, b)); };
+    const o = jobs ? c.orders.filter((x) => doneIn(x.job)) : c.orders.filter((x) => inRange(x.order_date, a, b));
+    const g = c.register.filter((x) => inRange(x.ordered, a, b));
+    const jm = jobs ? c.register.filter((x) => x.category === 'Job materials' && doneIn(x.job)) : g.filter((x) => x.category === 'Job materials');
+    const completed = jobs ? Object.values(jobs).filter((j) => j.status === 'Completed' && j.completed && inRange(j.completed, a, b)) : [];
+    const withOrder = new Set(o.map((x) => String(x.job)));
+    const noOrder = completed.filter((j) => !withOrder.has(String(j.job))).map((j) => j.job);
+    return {
+      products: sum(o.map((x) => x.cost_ex_gst)), parts: sum(jm.map((x) => x.total)),
+      stock: sum(g.filter((x) => x.category === 'Stock and consumables').map((x) => x.total)),
+      equipment: sum(g.filter((x) => x.category === 'Equipment').map((x) => x.total)),
+      unpriced: o.filter((x) => x.cost_ex_gst == null).length + jm.filter((x) => x.total == null).length + g.filter((x) => x.category !== 'Job materials' && x.total == null).length,
+      jobsDone: completed.length, noOrder,
+    };
+  }
+  const jobsSub = (k) => k.jobsDone ? k.jobsDone + (k.jobsDone === 1 ? ' job' : ' jobs') + ' completed' + (k.noOrder.length ? ', ' + k.noOrder.length + ' with no order on file' : '') : 'No jobs completed';
   const monthStart = (y, m) => new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
   function periodRange(p) {
     const t = today(); const y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)) - 1;
@@ -197,20 +221,15 @@
       return { ...r, unit_cost: unit, total: unit == null ? null : r2(unit * Number(r.qty)), status: own ? 'Your price' : r.status };
     });
     const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
-    const weekSet = new Set([...orders.map((o) => o.week), ...register.map((r) => r.week)]);
-    const weeks = [...weekSet].filter((w) => w >= START).sort().map((w) => {
-      const rev = d.live ? liveRevenue(d.live, w, addDays(w, 6)) : sum(d.revenue.filter((x) => x.week === w).map((x) => x.invoiced_ex_gst));
-      const ow = orders.filter((o) => o.week === w), rw = register.filter((r) => r.week === w);
-      const products = sum(ow.map((o) => o.cost_ex_gst));
-      const parts = sum(rw.filter((r) => r.category === 'Job materials').map((r) => r.total));
-      const stock = sum(rw.filter((r) => r.category === 'Stock and consumables').map((r) => r.total));
-      const equipment = sum(rw.filter((r) => r.category === 'Equipment').map((r) => r.total));
-      const gp = rev - products - parts - stock;
-      const end = new Date(w + 'T00:00:00Z'); end.setUTCDate(end.getUTCDate() + 7);
-      const complete = end.toISOString().slice(0, 10) <= today();
-      const unpriced = ow.filter((o) => o.cost_ex_gst == null).length + rw.filter((r) => r.total == null).length;
-      return { week: w, complete, revenue: rev, products, parts, stock, equipment, gp, margin: rev ? gp / rev : null, unpriced };
-    });
+    const weeks = [];
+    for (let w = START, now = mondayOf(today()); w <= now; w = addDays(w, 7)) {
+      const b = addDays(w, 6);
+      const rev = d.live ? liveRevenue(d.live, w, b) : sum(d.revenue.filter((x) => x.week === w).map((x) => x.invoiced_ex_gst));
+      const k = costsIn({ orders, register }, d.live, w, b);
+      const gp = rev - k.products - k.parts - k.stock;
+      const complete = addDays(w, 7) <= today();
+      weeks.push({ week: w, complete, revenue: rev, ...k, gp, margin: rev ? gp / rev : null });
+    }
     const full = weeks.filter((w) => w.complete);
     const tRev = sum(full.map((w) => w.revenue)), tGp = sum(full.map((w) => w.gp));
     return { orders, register, weeks, latest: full[full.length - 1] || weeks[weeks.length - 1], toDate: { weeks: full.length, margin: tRev ? tGp / tRev : null } };
@@ -224,7 +243,7 @@
     if (period === 'week') {
       $('plabel').textContent = 'Latest full week: ' + day(l.week);
       card('Revenue invoiced, ex GST', money(l.revenue), 'Week of ' + day(l.week));
-      card('Products ordered', money(l.products), 'Plus parts ' + money(l.parts) + ' and stock ' + money(l.stock));
+      card('Products, completed jobs', money(l.products), jobsSub(l) + '. Plus parts ' + money(l.parts) + ', stock ' + money(l.stock));
       card('Gross profit', money(l.gp), 'Costs ' + money(l.products + l.parts + l.stock), l.gp < 0 ? 'bad' : '');
       card('Gross margin this week', pct(l.margin), l.unpriced ? l.unpriced + (l.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced', mClass(l.margin));
       card('Margin, all tracked weeks', pct(c.toDate.margin), c.toDate.weeks + ' weeks since 16 Nov', mClass(c.toDate.margin));
@@ -235,15 +254,9 @@
     const lv = state.live;
     const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
     const ta = r.a < START ? START : r.a;          // costs are only tracked from START
-    const costsIn = (a, b) => {
-      const o = c.orders.filter((x) => inRange(x.order_date, a, b)), g = c.register.filter((x) => inRange(x.ordered, a, b));
-      return { products: sum(o.map((x) => x.cost_ex_gst)), parts: sum(g.filter((x) => x.category === 'Job materials').map((x) => x.total)),
-        stock: sum(g.filter((x) => x.category === 'Stock and consumables').map((x) => x.total)),
-        unpriced: o.filter((x) => x.cost_ex_gst == null).length + g.filter((x) => x.total == null).length };
-    };
     const revenue = lv ? liveRevenue(lv, r.a, r.b) : null;
     const invoices = lv ? liveInvoices(lv, r.a, r.b) : 0;
-    const k = ta <= r.b ? costsIn(ta, r.b) : { products: 0, parts: 0, stock: 0, unpriced: 0 };
+    const k = ta <= r.b ? costsIn(c, lv, ta, r.b) : { products: 0, parts: 0, stock: 0, unpriced: 0, jobsDone: 0, noOrder: [] };
     const trackedRev = lv && ta <= r.b ? liveRevenue(lv, ta, r.b) : null;
     const cogs = k.products + k.parts + k.stock;
     const gp = trackedRev == null ? null : trackedRev - cogs;
@@ -256,16 +269,15 @@
     const other = uTotal - doors - windows;
     const since = partial ? 'Since 16 Nov only' : null;
     card('Revenue invoiced, ex GST', money(revenue), lv ? invoices + (invoices === 1 ? ' invoice' : ' invoices') : 'Waiting for the next board sync');
-    const lastCost = [...c.orders.map((x) => x.order_date), ...c.register.map((x) => x.ordered)].sort().pop() || START;
-    const noCosts = cogs === 0 && r.b > lastCost;   // the Monday refresh has not brought this period's orders in yet
-    const wait = 'Costs arrive with Monday’s refresh';
-    card('Products ordered', noCosts ? '—' : (ta <= r.b ? money(k.products) : '—'), noCosts ? wait : (since || ('Plus parts ' + money(k.parts) + ' and stock ' + money(k.stock))));
+    const noCosts = ta > r.b;   // period ends before costs were tracked
+    const wait = 'Costs tracked from 16 Nov';
+    card('Products, completed jobs', noCosts ? '—' : money(k.products), noCosts ? wait : (since ? since + '. ' : '') + jobsSub(k) + '. Plus parts ' + money(k.parts) + ', stock ' + money(k.stock));
     card('Gross profit', noCosts ? '—' : money(gp), noCosts ? wait : (since ? since + ', costs ' + money(cogs) : 'Costs ' + money(cogs)), !noCosts && gp != null && gp < 0 ? 'bad' : '');
     card('Gross margin', noCosts ? '—' : pct(margin), noCosts ? wait : (since || (k.unpriced ? k.unpriced + (k.unpriced === 1 ? ' item' : ' items') + ' still unpriced' : 'All items priced')), noCosts ? '' : mClass(margin));
     card('Units sold', lv ? String(uTotal) : '—', lv ? doors + (doors === 1 ? ' door · ' : ' doors · ') + windows + (windows === 1 ? ' window' : ' windows') + (other ? ' · ' + other + ' blinds and shutters' : '') : '');
     if (partial) {
       note.hidden = false;
-      note.textContent = 'Revenue and units cover the whole period, live from ServiceM8. Costs are only tracked from 16 November, so products ordered, gross profit and margin cover 16 November onwards only.';
+      note.textContent = 'Revenue and units cover the whole period, live from ServiceM8. Costs are only tracked from 16 November, so product costs, gross profit and margin cover jobs completed from 16 November onwards only.';
     }
   }
 
@@ -326,7 +338,7 @@
     const l = c.latest;
     const lede = $('lede'); lede.replaceChildren();
     if (!l) { lede.textContent = 'No report data yet. It arrives with the Monday refresh.'; return; }
-    lede.append('Week of ' + day(l.week) + ': ', el('b', money(l.revenue)), ' invoiced at a ', el('b', pct(l.margin)), ' gross margin. Across the ', el('b', String(c.toDate.weeks)), ' tracked weeks the margin is ', el('b', pct(c.toDate.margin)), ', the steadier figure because orders and invoices land in different weeks.');
+    lede.append('Week of ' + day(l.week) + ': ', el('b', money(l.revenue)), ' invoiced at a ', el('b', pct(l.margin)), ' gross margin. Across the ', el('b', String(c.toDate.weeks)), ' tracked weeks the margin is ', el('b', pct(c.toDate.margin)), '. Product and parts costs count in the week each job is completed.');
     renderCards(c, l);
 
     // Units sold: product types down the side, latest weeks across.
