@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
-import { readCanbraxOrder, priceCanbraxOrder } from './orderform.js';
+import { readCanbraxOrder, priceCanbraxOrder, cleanRoom } from './orderform.js';
 import { lookup, PRICE_BOOK } from './prices.js';
 import { billSheetHtml } from './email.js';
 
@@ -94,4 +94,21 @@ test('job 2259 lockless sliding leaf is $110 under the standard price (matches I
   assert.deepEqual(sheet.lines.map((l) => l.unit), [634, 465, 163]);
   assert.equal(sheet.subtotal, 1262);
   assert.ok(sheet.lines.every((l) => l.checks.length === 0));
+});
+
+test('pivot doors are priced as hinged (job 1690 Front Entry)', () => {
+  const buf = makeXlsx({
+    K10: 'Front Entr', K12: 'Secureview', K14: 'Pivot', K16: 'Black Satin', K20: 2075, K21: 1201, K24: 'Triple', K25: 'LHS', K26: 1030, K27: 'Lockwood 8654', K29: 'NO Cylinder',
+  });
+  const [line] = priceCanbraxOrder(readCanbraxOrder(buf), '1690').lines;
+  assert.equal(line.unit, 766);
+  assert.equal(line.desc, 'Door 1 - Front Hinged Black Satin 2075x1201 Triple Lock LHS 1030 Lockwood 8654 No Cylinder');
+});
+
+test('room names cut off by the order form are tidied', () => {
+  assert.equal(cleanRoom('Front - Le'), 'Front');
+  assert.equal(cleanRoom('Front Entr'), 'Front');
+  assert.equal(cleanRoom('Laundry'), 'Laundry');
+  assert.equal(cleanRoom('Bed 1'), 'Bed 1');
+  assert.equal(cleanRoom('Bedrooms'), 'Bedrooms');
 });
