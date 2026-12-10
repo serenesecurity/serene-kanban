@@ -23,6 +23,9 @@ const style = (s) => {
   return str(s);
 };
 const styleLabel = (s) => (s === 'Insect' ? 'Flyscreen' : s);
+// Canbrax prices a pivot door as a hinged door and a French door as a double hinged door
+const PRODUCT_ALIAS = { pivot: 'Hinged', french: 'Double Hinged' };
+const product = (p) => PRODUCT_ALIAS[str(p).toLowerCase()] || str(p);
 
 export function readCanbraxOrder(buf) {
   const cell = readSheet(buf, 'Order Entry');
@@ -38,7 +41,7 @@ export function readCanbraxOrder(buf) {
     doors.push({
       room: str(cell(10 + r, c)),
       style: style(cell(12 + r, c)),
-      product: str(cell(14 + r, c)),
+      product: product(cell(14 + r, c)),
       centreMount: /centre mount/i.test(str(cell(15 + r, c))),
       colour: str(cell(16 + r, c)),
       h,
