@@ -2,7 +2,7 @@
 // Measure Matrix) and prices every item from the Canbrax price book.
 // Cell layout mirrors write_canbrax_order_xlsx() in measure-matrix-app generate.py.
 import { readSheet } from './xlsx.js';
-import { PRICE_BOOK, LOCK_ADJUST, PET_DOOR, lookup } from './prices.js';
+import { PRICE_BOOK, STANDARD_LOCK, LOCK_SET, PET_DOOR, lookup } from './prices.js';
 
 const SLOT_COLS = [11, 27, 43, 59];
 const DOOR_BLOCK_OFFSET = 76;
@@ -103,7 +103,7 @@ function groupDoors(leaves) {
       out.push({ ...lock, product: 'Double Stacking', w: a.w + b.w, h: Math.max(a.h, b.h), leaves: 2 });
       i++;
     } else {
-      out.push({ ...a, leaves: 1, pairCheck: a.product === 'Sliding' && sameOpening });
+      out.push({ ...a, leaves: 1 });
     }
   }
   return out;
@@ -123,17 +123,17 @@ export function priceCanbraxOrder(order, jobNumber) {
     const checks = [];
     let unit = hit ? hit.price : null;
 
-    if (unit !== null && d.lockBrand) {
-      const adj = LOCK_ADJUST[d.lockBrand];
-      if (adj) {
-        unit += adj.amount;
-        if (!adj.verified || d.style !== 'Secureview') checks.push(`${d.lockBrand} lock charge not yet confirmed on a Canbrax invoice`);
-      } else {
-        checks.push(`no lock price for ${d.lockBrand}`);
+    const standard = STANDARD_LOCK[d.style] || 0;
+    if (unit !== null && standard) {
+      if (d.lockBrand) {
+        if (LOCK_SET[d.lockBrand] !== undefined) unit += LOCK_SET[d.lockBrand] - standard;
+        else checks.push(`no lock price for ${d.lockBrand}`);
+      } else if (d.leaves === 1) {
+        unit -= standard; // lockless leaf (e.g. fixed or non locking slider): standard lock not supplied
       }
+      if (d.style !== 'Secureview') checks.push(`${styleLabel(d.style)} lock pricing not yet confirmed on a Canbrax invoice`);
     }
     if (!hit) checks.push(`no ${styleLabel(d.style)} ${d.product} price for ${d.h}x${d.w} (POA or missing from price book)`);
-    if (d.pairCheck) checks.push('two sliding leaves in the same opening, check if this is one double door');
 
     const desc = [
       `Door ${i + 1} - ${d.room}`,

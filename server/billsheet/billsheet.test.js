@@ -52,14 +52,14 @@ test('screens, fire escapes and flyscreens price from the right grids', () => {
   assert.equal(sheet.subtotal, 2 * 294 + 43 + 676);
 });
 
-test('double stacking leaves are priced as one door, sliding lock flagged', () => {
+test('double stacking leaves are priced as one door with the 8653 lock', () => {
   const buf = makeXlsx({
     K10: 'Patio', K12: 'Secureview', K14: 'Sliding', K16: 'Pearl White', K20: 2087, K21: 1210, K24: 'Triple', K25: 'RHS', K26: 1050, K27: 'Lockwood 8653', K29: 'NO Cylinder',
     AA10: 'Patio', AA12: 'Secureview', AA14: 'Sliding', AA15: 'Centre Mount Frame', AA16: 'Pearl White', AA20: 2087, AA21: 1215, AA29: 'NO Cylinder',
   });
   const [line] = priceCanbraxOrder(readCanbraxOrder(buf), '1').lines;
   assert.equal(line.unit, 1474 + 59);
-  assert.match(line.checks.join(), /not yet confirmed/);
+  assert.deepEqual(line.checks, []);
 });
 
 test('sizes outside the price book are flagged, never guessed', () => {
@@ -74,4 +74,24 @@ test('sizes outside the price book are flagged, never guessed', () => {
 test('a workbook without an Order Entry sheet is not a Canbrax order', () => {
   const buf = Buffer.from(zipSync({ 'xl/workbook.xml': strToU8('<workbook><sheets><sheet name="BJS" r:id="rId1"/></sheets></workbook>') }));
   assert.equal(readCanbraxOrder(buf), null);
+});
+
+test('job 2257 sliding doors match the Canbrax order form', () => {
+  const buf = makeXlsx({
+    K10: 'Laundry', K12: 'Secureview', K14: 'Sliding', K16: 'Pearl White', K20: 2063, K21: 769, K24: 'Triple', K25: 'RHS', K26: 1322, K27: 'Lockwood 8653', K29: 'NO Cylinder',
+    AA10: 'Master', AA12: 'Secureview', AA14: 'Sliding', AA16: 'Pearl White', AA20: 2063, AA21: 1221, AA24: 'Triple', AA25: 'RHS', AA26: 1322, AA27: 'Lockwood 8653', AA29: 'NO Cylinder',
+  });
+  assert.deepEqual(priceCanbraxOrder(readCanbraxOrder(buf), '2257').lines.map((l) => l.unit), [585, 789]);
+});
+
+test('job 2259 lockless sliding leaf is $110 under the standard price (matches INV total $1,262)', () => {
+  const buf = makeXlsx({
+    K10: 'Front - Le', K12: 'Secureview', K14: 'Sliding', K16: 'Pearl White', K20: 2053, K21: 910, K24: 'Triple', K25: 'RHS', K26: 1282, K27: 'Lockwood 8653', K29: 'NO Cylinder',
+    AA10: 'Front - Le', AA12: 'Secureview', AA14: 'Sliding', AA16: 'Pearl White', AA20: 2053, AA21: 910, AA29: 'NO Cylinder',
+    K162: 'Dining', K163: 1, K164: 'Secureview', K165: 'Pearl White', K168: '11 mm', K169: 1130, K170: 448,
+  });
+  const sheet = priceCanbraxOrder(readCanbraxOrder(buf), '2259');
+  assert.deepEqual(sheet.lines.map((l) => l.unit), [634, 465, 163]);
+  assert.equal(sheet.subtotal, 1262);
+  assert.ok(sheet.lines.every((l) => l.checks.length === 0));
 });

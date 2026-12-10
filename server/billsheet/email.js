@@ -42,7 +42,7 @@ ${rows}
 <tr><td colspan="3" ${tdr}><strong>Total incl. GST</strong></td><td ${tdr}><strong>${fmt(sheet.total)}</strong></td></tr>
 </table>
 <p style="background:#f2f4f7;border:1px solid #1f3a5f;padding:10px;border-radius:6px;margin-top:14px"><strong>Check before approving:</strong> ${check}</p>
-<p style="color:#667085;font-size:12px">Prices from the Canbrax price book effective 3 Aug 2026${orderFile ? `, sizes from ${esc(orderFile)}` : ''}. Sent by Serene Board.</p>
+<p style="color:#667085;font-size:12px">Prices from the Canbrax price book effective 3 Aug 2026${orderFile ? `, sizes from ${esc(orderFile)} as attached in ServiceM8` : ''}. If the order form was edited before it went to Canbrax, the total may differ. Sent by Serene Board.</p>
 </div>`;
 }
 
