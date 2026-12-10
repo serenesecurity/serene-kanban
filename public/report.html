@@ -146,7 +146,8 @@
         <li>Revenue: ServiceM8 invoices sent in the week, divided by 1.1 to remove GST. Deposits count in the week they are invoiced.</li>
         <li>Products: the total ex GST on each Canbrax order form (doors and window screens), and ServiceM8 catalogue purchase cost for BJs orders, counted in the week the job is marked Completed in ServiceM8.</li>
         <li>Parts: Kanban items ordered for customer jobs, at Darley (20 August 2026 list) and CommandeX prices, also counted in the week the job is completed.</li>
-        <li>No order on file: a completed job with no supplier order in the report, for example a stock or install only job, or one ordered before 16 November.</li>
+        <li>Catalogue cost: a completed job with no supplier order in the report (for example one ordered before 16 November) is costed at the ServiceM8 catalogue purchase cost of its doors, screens and blinds.</li>
+        <li>No cost on file: a completed job with neither an order nor catalogue costs, such as an install only job.</li>
         <li>Stock: general orders (jobs 64 and 399) that end up on jobs, such as screws, rollers and lock cylinders.</li>
         <li>Equipment: tools and gear such as the compressor. Shown, but left out of gross profit.</li>
         <li>Gross profit: revenue minus products, parts and stock. Margin: gross profit as a share of revenue.</li>
@@ -188,20 +189,24 @@
     const jobs = (lv && lv.jobs) || null;
     const doneIn = (job) => { const j = jobs && jobs[String(job)]; return Boolean(j && j.status === 'Completed' && j.completed && inRange(j.completed, a, b)); };
     const o = jobs ? c.orders.filter((x) => doneIn(x.job)) : c.orders.filter((x) => inRange(x.order_date, a, b));
+    // Completed jobs with no supplier order on file fall back to their ServiceM8 catalogue purchase cost.
+    const withOrders = new Set(c.orders.map((x) => String(x.job)));
+    const est = jobs ? Object.values(jobs).filter((j) => j.status === 'Completed' && j.completed && inRange(j.completed, a, b) && !withOrders.has(String(j.job)) && j.catCost > 0) : [];
     const g = c.register.filter((x) => inRange(x.ordered, a, b));
     const jm = jobs ? c.register.filter((x) => x.category === 'Job materials' && doneIn(x.job)) : g.filter((x) => x.category === 'Job materials');
     const completed = jobs ? Object.values(jobs).filter((j) => j.status === 'Completed' && j.completed && inRange(j.completed, a, b)) : [];
     const withOrder = new Set(o.map((x) => String(x.job)));
-    const noOrder = completed.filter((j) => !withOrder.has(String(j.job))).map((j) => j.job);
+    const estIds = new Set(est.map((j) => String(j.job)));
+    const noOrder = completed.filter((j) => !withOrder.has(String(j.job)) && !estIds.has(String(j.job))).map((j) => j.job);
     return {
-      products: sum(o.map((x) => x.cost_ex_gst)), parts: sum(jm.map((x) => x.total)),
+      products: sum(o.map((x) => x.cost_ex_gst)) + sum(est.map((j) => j.catCost)), estimated: est.length, parts: sum(jm.map((x) => x.total)),
       stock: sum(g.filter((x) => x.category === 'Stock and consumables').map((x) => x.total)),
       equipment: sum(g.filter((x) => x.category === 'Equipment').map((x) => x.total)),
       unpriced: o.filter((x) => x.cost_ex_gst == null).length + jm.filter((x) => x.total == null).length + g.filter((x) => x.category !== 'Job materials' && x.total == null).length,
       jobsDone: completed.length, noOrder,
     };
   }
-  const jobsSub = (k) => k.jobsDone ? k.jobsDone + (k.jobsDone === 1 ? ' job' : ' jobs') + ' completed' + (k.noOrder.length ? ', ' + k.noOrder.length + ' with no order on file' : '') : 'No jobs completed';
+  const jobsSub = (k) => k.jobsDone ? k.jobsDone + (k.jobsDone === 1 ? ' job' : ' jobs') + ' completed' + (k.estimated ? ', ' + k.estimated + ' at catalogue cost' : '') + (k.noOrder.length ? ', ' + k.noOrder.length + ' with no cost on file' : '') : 'No jobs completed';
   const monthStart = (y, m) => new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
   function periodRange(p) {
     const t = today(); const y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)) - 1;
@@ -286,15 +291,18 @@
     const lj = (state.live && state.live.jobs) || {};
     const sum = (a) => a.reduce((s, v) => s + (v == null || isNaN(v) ? 0 : Number(v)), 0);
     const ids = new Set(c.orders.map((o) => String(o.job)));
+    Object.values(lj).forEach((j) => { if (j.catCost > 0 && (j.status === 'Work Order' || (j.completed || '') >= START)) ids.add(String(j.job)); });
     return [...ids].filter((id) => lj[id]).map((id) => {
       const j = lj[id];
-      const o = c.orders.filter((x) => String(x.job) === id);
+      const real = c.orders.filter((x) => String(x.job) === id);
+      const o = real.length ? real : [{ cost_ex_gst: j.catCost, catalogue: true }];
       const p = c.register.filter((x) => String(x.job) === id && x.category === 'Job materials');
       const products = sum(o.map((x) => x.cost_ex_gst)), parts = sum(p.map((x) => x.total));
       const value = j.invoiced + j.toInvoice, gp = value - products - parts;
       const unpriced = o.filter((x) => x.cost_ex_gst == null).length + p.filter((x) => x.total == null).length;
       const checks = [];
       if (unpriced) checks.push(unpriced + (unpriced === 1 ? ' item' : ' items') + ' unpriced');
+      if (!real.length) checks.push('Catalogue cost' + (j.catMissing ? ', ' + j.catMissing + ' lines with no cost' : ''));
       if (!value) checks.push('Nothing invoiced or quoted');
       else if (gp < 0) checks.push('Costs more than it sells for');
       else if (gp / value < 0.2) checks.push('Low margin');
@@ -315,7 +323,7 @@
     const open = rows.filter((r) => !r.done);
     const ov = sum(open.map((r) => r.value)), og = sum(open.map((r) => r.gp));
     card('Margin, open jobs', pct(ov ? og / ov : null), open.length + (open.length === 1 ? ' job' : ' jobs') + ' in progress', ov && og / ov < 0.35 ? 'warn' : 'good');
-    const flagged = rows.filter((r) => r.checks.length && !r.checks.every((x) => x.endsWith('unpriced')));
+    const flagged = rows.filter((r) => r.checks.length && !r.checks.every((x) => (x.endsWith('unpriced') || x.startsWith('Catalogue cost'))));
     card('Jobs to check', String(flagged.length), flagged.length ? 'Job ' + flagged.slice(0, 3).map((r) => r.id).join(', ') : 'None below 20%', flagged.length ? 'bad' : 'good');
 
     const mode = $('jfilter').value;
@@ -328,7 +336,7 @@
       td(tr, money(r.value), 'num'); td(tr, r.toInvoice ? money(r.toInvoice) : '—', 'num');
       td(tr, money(r.products), 'num'); td(tr, money(r.parts), 'num');
       td(tr, money(r.gp), 'num' + (r.gp < 0 ? ' bad' : '')); td(tr, pct(r.margin), 'num' + (r.margin != null && r.margin < 0.2 ? ' bad' : ''));
-      td(tr, r.checks.join(' · ') || 'OK', r.checks.length ? (r.checks.every((x) => x.endsWith('unpriced')) ? 'warn' : 'bad') : 'good');
+      td(tr, r.checks.join(' · ') || 'OK', r.checks.length ? (r.checks.every((x) => (x.endsWith('unpriced') || x.startsWith('Catalogue cost'))) ? 'warn' : 'bad') : 'good');
     });
   }
 
