@@ -85,13 +85,13 @@ export function buildLive(allJobs = [], allMaterials = []) {
     unitsByDay[accepted][type] = (unitsByDay[accepted][type] || 0) + qty;
   }
 
-  return { revenueByDay, invoicesByDay, unitsByDay, jobs: buildJobs(allJobs), unclassified: topUnclassified(allMaterials, jobsById), syncedAt: new Date().toISOString() };
+  return { revenueByDay, invoicesByDay, unitsByDay, jobs: buildJobs(allJobs, allMaterials), unclassified: topUnclassified(allMaterials, jobsById), syncedAt: new Date().toISOString() };
 }
 
 // Per job value for the job margin table. A job and its deposit jobs (2239A, 2222B) are one job.
 // invoiced: every invoice counted as revenue (same rule as above). toInvoice: what is left on an open job.
 const JOBS_SINCE = '2026-09-01';
-export function buildJobs(allJobs = []) {
+export function buildJobs(allJobs = [], allMaterials = []) {
   const out = {};
   const baseOf = (j) => String(j.generated_job_id || '').replace(/[A-Za-z]+$/, '');
   const recentBases = new Set(allJobs.filter((j) => isActive(j) && [j.work_order_date, j.invoice_date, j.completion_date].some((d) => (day(d) || '') >= JOBS_SINCE)).map(baseOf));
@@ -101,7 +101,7 @@ export function buildJobs(allJobs = []) {
     const base = baseOf(j);
     if (!base || base === '64' || base === '399' || !recentBases.has(base)) continue;
     const isBase = base === id;
-    const rec = out[base] || (out[base] = { job: base, suburb: '', status: '', completed: null, invoiced: 0, toInvoice: 0 });
+    const rec = out[base] || (out[base] = { job: base, suburb: '', status: '', completed: null, invoiced: 0, toInvoice: 0, catCost: 0, catLines: 0, catMissing: 0 });
     const amt = parseFloat(j.total_invoice_amount || 0) / 1.1;
     const sent = truthy(j.invoice_sent) || Boolean(day(j.invoice_sent_stamp));
     const invoicedNow = Boolean(day(j.invoice_date)) && (j.status === 'Completed' || sent);
@@ -111,8 +111,23 @@ export function buildJobs(allJobs = []) {
       if (!invoicedNow && j.status === 'Work Order') rec.toInvoice += amt;
     }
   }
+  // Catalogue cost: each product line on the base job at its ServiceM8 purchase cost. Used for jobs with no
+  // supplier order on file. Accessories, surcharges and deposit lines are skipped; a product with no cost is counted as missing.
+  const baseByUuid = new Map();
+  for (const j of allJobs) { const id = String(j.generated_job_id || ''); if (isActive(j) && out[id] && baseOf(j) === id) baseByUuid.set(j.uuid, id); }
+  for (const m of allMaterials) {
+    const id = baseByUuid.get(m.job_uuid);
+    if (!id || !isActive(m)) continue;
+    const qty = parseFloat(m.quantity) || 0;
+    if (qty <= 0 || !classifyUnit(m.name || '')) continue;
+    const cost = parseFloat(m.cost ?? m.displayed_cost ?? 0) || 0;
+    const rec = out[id];
+    rec.catLines += 1;
+    if (cost > 0) rec.catCost += cost * qty; else rec.catMissing += 1;
+  }
   for (const k of Object.keys(out)) {
     const r = out[k];
+    r.catCost = Math.round(r.catCost * 100) / 100;
     if (!['Work Order', 'Completed'].includes(r.status)) { delete out[k]; continue; }
     r.invoiced = Math.round(r.invoiced * 100) / 100; r.toInvoice = Math.round(r.toInvoice * 100) / 100;
   }
