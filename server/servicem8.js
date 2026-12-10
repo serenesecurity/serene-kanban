@@ -48,6 +48,23 @@ export function createServiceM8Client(apiKey) {
     fetchAllJobChecklists() {
       return request('/JobChecklist.json');
     },
+    fetchJobByNumber(jobNumber) {
+      const f = encodeURIComponent(`generated_job_id eq '${String(jobNumber).replace(/'/g, '')}'`);
+      return request(`/job.json?%24filter=${f}`).then((rows) => rows[0] || null);
+    },
+    fetchJobMaterials(jobUuid) {
+      const f = encodeURIComponent(`job_uuid eq '${jobUuid}'`);
+      return request(`/jobmaterial.json?%24filter=${f}`);
+    },
+    fetchJobAttachments(jobUuid) {
+      const f = encodeURIComponent(`related_object_uuid eq '${jobUuid}'`);
+      return request(`/attachment.json?%24filter=${f}`);
+    },
+    async fetchAttachmentFile(uuid) {
+      const res = await fetch(`${BASE}/Attachment/${uuid}.file`, { headers: { 'X-API-Key': apiKey } });
+      if (!res.ok) throw new Error(`SM8 ${res.status}: attachment ${uuid}`);
+      return Buffer.from(await res.arrayBuffer());
+    },
     updateJob(uuid, data) {
       return request(`/job/${uuid}.json`, {
         method: 'POST',

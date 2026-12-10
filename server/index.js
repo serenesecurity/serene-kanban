@@ -25,6 +25,7 @@ import { readFileSync as readF, writeFileSync as writeF } from 'fs';
 import { createAuth } from './auth.js';
 import { createReport } from './report.js';
 import { createCallbacks } from './callbacks.js';
+import { createBillSheets } from './billsheet/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -68,7 +69,11 @@ report.routes(app);
 const sse = createSSEManager();
 const sm8 = createServiceM8Client(process.env.SERVICEM8_API_KEY);
 const cache = createCache(join(dataDir, 'kanban-cache.json'));
-const sync = createSyncManager(sm8, cache, sse, report.setLive);
+// --- Bill Sheets for accounts (Canbrax, on "Order Form Sent") ---
+const billSheets = createBillSheets({ dataDir, sm8 });
+billSheets.routes(app);
+
+const sync = createSyncManager(sm8, cache, sse, report.setLive, billSheets.onSync);
 
 // --- Callbacks (clients waiting on a call back) ---
 const callbacks = createCallbacks({
