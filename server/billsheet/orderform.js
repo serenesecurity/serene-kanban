@@ -25,6 +25,14 @@ const style = (s) => {
 const styleLabel = (s) => (s === 'Insect' ? 'Flyscreen' : s);
 // Canbrax prices a pivot door as a hinged door and a French door as a double hinged door
 const PRODUCT_ALIAS = { pivot: 'Hinged', french: 'Double Hinged' };
+// Measure Matrix cuts room names to 10 characters for the Canbrax form ("Front - Left" -> "Front - Le").
+// When a name hits that limit, drop the cut off last word, then any dangling dashes.
+const ROOM_LIMIT = 10;
+export function cleanRoom(r) {
+  let room = str(r);
+  if (room.length >= ROOM_LIMIT && /\s/.test(room)) room = room.replace(/\s+\S*$/, '');
+  return room.replace(/(\s*[-–]\s*)+$/, '').replace(/\s*[-–]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
 const product = (p) => PRODUCT_ALIAS[str(p).toLowerCase()] || str(p);
 
 export function readCanbraxOrder(buf) {
@@ -39,7 +47,7 @@ export function readCanbraxOrder(buf) {
     const widths = [21, 22, 23].map((o) => num(cell(o + r, c))).filter(Boolean);
     if (!h || !widths.length) continue;
     doors.push({
-      room: str(cell(10 + r, c)),
+      room: cleanRoom(cell(10 + r, c)),
       style: style(cell(12 + r, c)),
       product: product(cell(14 + r, c)),
       centreMount: /centre mount/i.test(str(cell(15 + r, c))),
@@ -63,7 +71,7 @@ export function readCanbraxOrder(buf) {
     const w = num(cell(b + 8, c));
     if (!h || !w) continue;
     screens.push({
-      room: str(cell(b, c)),
+      room: cleanRoom(cell(b, c)),
       qty: num(cell(b + 1, c)) || 1,
       style: style(cell(b + 2, c)),
       colour: str(cell(b + 3, c)),
@@ -79,7 +87,7 @@ export function readCanbraxOrder(buf) {
     const w = num(cell(b + 8, c));
     if (!h || !w) continue;
     fireEscapes.push({
-      room: str(cell(b + 1, c)),
+      room: cleanRoom(cell(b + 1, c)),
       qty: num(cell(b + 2, c)) || 1,
       style: style(cell(b + 3, c)),
       hinge: str(cell(b + 4, c)),
