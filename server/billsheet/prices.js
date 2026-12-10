@@ -210,15 +210,16 @@ export const PRICE_BOOK = {
   Insect: FLY,
 };
 
-// Lock and cylinder adjustments, matched to what Canbrax is actually invoicing.
-// Hinged: Lockwood 8654 triple with NO cylinder = +$48 per door
-//   (proven on job 1690, INV 49814: $718 -> $766 and $509 -> $557).
-// Sliding: Lockwood 8653 triple with NO cylinder = +$59
-//   (proven on job 2257, INV 49910: every sliding door matched Canbrax's order form).
-export const LOCK_ADJUST = {
-  'Lockwood 8654': { amount: 48, verified: true },
-  'Lockwood 8653': { amount: 59, verified: true },
-};
+// Locks. Canbrax door prices include standard hardware; the price book's costings page says
+// "subtract the standard item, then add the selected item". Standard (black):
+//   Secureview: CommandeX lock $43 + CommandeX triple $57 + 5 pin cylinder $10 = $110
+//   Xceed / BasiX: CommandeX lock $43 + 5 pin cylinder $10 = $53 (no triple)
+// Lockwood (black, no cylinder): 8654 hinged $65 + 8654 triple $93 = $158
+//                                8653 sliding $69 + 8653 triple $100 = $169
+// Checks against real invoices: job 1690 hinged +$48, job 2257 sliding +$59,
+// job 2259 lockless sliding leaf -$110.
+export const STANDARD_LOCK = { Secureview: 110, Xceed: 53, BasiX: 53 };
+export const LOCK_SET = { 'Lockwood 8654': 158, 'Lockwood 8653': 169 };
 
 // Petway pet doors (supplied and fitted by Canbrax)
 export const PET_DOOR = { Small: 110, Medium: 124, Large: 138 };
