@@ -1,6 +1,6 @@
 const VALID_STATUSES = new Set(['Quote', 'Work Order']);
 
-export function createSyncManager(sm8, cache, sse, onRaw) {
+export function createSyncManager(sm8, cache, sse, onRaw, onOrderForms) {
   let syncing = false;
 
   async function fullSync() {
@@ -52,6 +52,12 @@ export function createSyncManager(sm8, cache, sse, onRaw) {
         if (!ts || ts.startsWith('0000')) continue;
         const existing = orderFormMap.get(cl.job_uuid);
         if (!existing || ts > existing) orderFormMap.set(cl.job_uuid, ts);
+      }
+
+      // Bill Sheets: react to newly ticked "Order Form Sent" checklists (never blocks the board)
+      if (onOrderForms) {
+        Promise.resolve(onOrderForms(allJobs, orderFormMap, materialsMap))
+          .catch((err) => console.error('Bill Sheet error:', err.message));
       }
 
       // Build suffix amount map: base job number → sum of suffix job amounts (e.g. 1369A → added to 1369)
