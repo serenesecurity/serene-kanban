@@ -2913,7 +2913,11 @@ function waitLabel(iso) {
   return { text: `${Math.round(hrs / 24)}d`, cls: 'cb-wait-late' };
 }
 
-const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Call or SMS', manual: 'Added' };
+const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Call or SMS', manual: 'Added', proposal: 'Proposal not opened' };
+
+function linkify(html) {
+  return html.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:#38bdf8;word-break:break-all;">$1</a>');
+}
 
 function renderCallbacks() {
   const body = document.getElementById('callbacks-body');
@@ -2949,7 +2953,7 @@ function renderCallbacks() {
     html += '</div>';
 
     html += `<div class="cb-meta">${esc(CB_SOURCE[last.source] || '')}${c.messages.length > 1 ? ` · ${c.messages.length} messages` : ''}${last.subject ? ` · ${esc(last.subject)}` : ''}</div>`;
-    if (last.text) html += `<div class="cb-msg">${esc(last.text)}</div>`;
+    if (last.text) html += `<div class="cb-msg">${linkify(esc(last.text))}</div>`;
 
     if (c.jobs.length) {
       html += '<div class="cb-jobs">';
