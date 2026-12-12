@@ -1,20 +1,70 @@
 const VALID_STATUSES = new Set(['Quote', 'Work Order']);
 
+// The big tables are kept in memory and refreshed incrementally: each sync asks ServiceM8
+// only for records edited since the last one (a few KB instead of ~13 MB), which keeps us
+// well clear of ServiceM8 rate limits. A full download runs on startup and every 6 hours.
+const FULL_SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
+const OVERLAP_MS = 2 * 60 * 1000; // re-fetch a 2-minute overlap so same-second edits aren't missed
+
+const TABLES = [
+  { key: 'jobs', table: 'job', full: (sm8) => sm8.fetchAllJobs() },
+  { key: 'companies', table: 'company', full: (sm8) => sm8.fetchAllCompanies() },
+  { key: 'materials', table: 'jobmaterial', full: (sm8) => sm8.fetchAllJobMaterials() },
+  { key: 'checklists', table: 'JobChecklist', full: (sm8) => sm8.fetchAllJobChecklists() },
+];
+
+// 'YYYY-MM-DD HH:MM:SS' minus ms, same format (treated as naive time, no timezone shift)
+function shiftEditDate(editDate, ms) {
+  const d = new Date(editDate.replace(' ', 'T') + 'Z');
+  if (isNaN(d)) return null;
+  return new Date(d.getTime() - ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function maxEditDate(rows) {
+  let max = '';
+  for (const r of rows) if (r.edit_date && r.edit_date > max) max = r.edit_date;
+  return max;
+}
+
 export function createSyncManager(sm8, cache, sse, onRaw, onOrderForms) {
   let syncing = false;
+  const store = {};       // key → Map(uuid → record)
+  const lastEdit = {};    // key → max edit_date seen
+  let lastFullAt = 0;
+
+  async function refreshTables() {
+    const doFull = !lastFullAt || Date.now() - lastFullAt > FULL_SYNC_EVERY_MS;
+    let changed = 0;
+    await Promise.all(TABLES.map(async ({ key, table, full }) => {
+      if (doFull || !store[key]) {
+        const rows = await full(sm8);
+        store[key] = new Map(rows.map((r) => [r.uuid, r]));
+        lastEdit[key] = maxEditDate(rows);
+        return;
+      }
+      const since = lastEdit[key] ? shiftEditDate(lastEdit[key], OVERLAP_MS) : null;
+      const rows = since ? await sm8.fetchChangedSince(table, since) : await full(sm8);
+      if (!Array.isArray(rows)) throw new Error(`Unexpected ${table} response`);
+      for (const r of rows) store[key].set(r.uuid, r);
+      const max = maxEditDate(rows);
+      if (max > (lastEdit[key] || '')) lastEdit[key] = max;
+      changed += rows.length;
+    }));
+    if (doFull) lastFullAt = Date.now();
+    return { mode: doFull ? 'full' : 'incremental', changed };
+  }
 
   async function fullSync() {
     if (syncing) return;
     syncing = true;
 
     try {
-      const [allJobs, queues, companies, allMaterials, allChecklists] = await Promise.all([
-        sm8.fetchAllJobs(),
-        sm8.fetchAllQueues(),
-        sm8.fetchAllCompanies(),
-        sm8.fetchAllJobMaterials(),
-        sm8.fetchAllJobChecklists(),
-      ]);
+      const [refresh, queues] = await Promise.all([refreshTables(), sm8.fetchAllQueues()]);
+      const allJobs = [...store.jobs.values()];
+      const companies = [...store.companies.values()];
+      const allMaterials = [...store.materials.values()];
+      const allChecklists = [...store.checklists.values()];
+      console.log(`[sync] ${refresh.mode}${refresh.mode === 'incremental' ? ` (${refresh.changed} changed)` : ''}: jobs=${allJobs.length} materials=${allMaterials.length} checklists=${allChecklists.length}`);
 
       try { onRaw?.({ allJobs, allMaterials }); } catch (err) { console.error('Report live data error:', err.message); }
 

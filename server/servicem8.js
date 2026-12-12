@@ -18,6 +18,13 @@ export function createServiceM8Client(apiKey) {
   }
 
   return {
+    // Records of a table edited after `since` ('YYYY-MM-DD HH:MM:SS', SM8 time).
+    // Verified against full fetches: job, jobmaterial, JobChecklist and company all honour
+    // this filter, and deleted records come back with active=0.
+    fetchChangedSince(table, since) {
+      const filter = encodeURIComponent(`edit_date gt '${since}'`);
+      return request(`/${table}.json?%24filter=${filter}`);
+    },
     fetchAllJobs() {
       return request('/job.json');
     },
