@@ -174,7 +174,13 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
   }
 
   async function intake(body) {
-    let source = ['email', 'sms', 'call', 'manual'].includes(body.source) ? body.source : 'email';
+    let source = ['email', 'sms', 'call', 'manual', 'proposal'].includes(body.source) ? body.source : 'email';
+    // A key (e.g. proposal:<job uuid>) means "only ever one card for this".
+    const key = String(body.key || '').trim();
+    if (key) {
+      const already = data.items.find((i) => (i.keys || []).includes(key));
+      if (already) return { item: already, merged: true, duplicate: true };
+    }
     let rawText = String(body.text || body.message || '').replace(INVISIBLE_RE, '');
     if (body.phone) body = { ...body, phone: String(body.phone).replace(INVISIBLE_RE, '') };
     // Clipboard holding only a phone number = a missed call copied from Recents
@@ -216,6 +222,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
       existing.updatedAt = entry.at;
       for (const p of phones) if (!existing.phones.some((x) => phoneKey(x) === phoneKey(p))) existing.phones.push(p);
       if (!existing.jobs.length && m.jobs.length) existing.jobs = m.jobs;
+      if (key) existing.keys = [...(existing.keys || []), key];
       save();
       sse.broadcast('callback_updated', existing);
       return { item: existing, merged: true };
@@ -234,12 +241,30 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
       updatedAt: entry.at,
       doneAt: null,
       outcome: '',
+      keys: key ? [key] : [],
     };
     data.items.push(item);
     save();
     sse.broadcast('callback_added', item);
-    await noteOnJob(m.pinnedJob, `Callback requested ${brisbaneNow()} (${source}). See Callbacks on Serene Board.`);
+    if (source !== 'proposal') await noteOnJob(m.pinnedJob, `Callback requested ${brisbaneNow()} (${source}). See Callbacks on Serene Board.`);
     return { item, merged: false };
+  }
+
+  // Close a keyed card when the reason for it goes away (e.g. proposal opened).
+  function resolve(key, outcome) {
+    const item = data.items.find((i) => !i.doneAt && (i.keys || []).includes(key));
+    if (!item) return null;
+    const onlyAuto = item.messages.every((msg) => msg.source === 'proposal');
+    if (onlyAuto) {
+      item.doneAt = new Date().toISOString();
+      item.outcome = outcome;
+    } else {
+      item.messages.push({ at: new Date().toISOString(), source: 'proposal', subject: '', text: outcome });
+      item.updatedAt = new Date().toISOString();
+    }
+    save();
+    sse.broadcast('callback_updated', item);
+    return item;
   }
 
   function openItems() {
@@ -277,11 +302,18 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
           if (!ok) return res.status(400).json({ error: `Check the number: ${body.phone} is not 10 digits` });
         }
         const out = await intake(body);
-        res.json({ ok: true, id: out.item.id, merged: out.merged, name: out.item.name, jobs: out.item.jobs.length });
+        res.json({ ok: true, id: out.item.id, merged: out.merged, duplicate: Boolean(out.duplicate), name: out.item.name, jobs: out.item.jobs.length });
       } catch (err) {
         console.error('Callback intake failed:', err.message);
         res.status(500).json({ error: 'Intake failed' });
       }
+    });
+
+    app.post('/api/callbacks/resolve', (req, res) => {
+      const { key, outcome } = req.body || {};
+      if (!key) return res.status(400).json({ error: 'key required' });
+      const item = resolve(String(key), String(outcome || 'Resolved automatically').slice(0, 500));
+      res.json({ ok: true, resolved: Boolean(item) });
     });
 
     // Manual add from the board
