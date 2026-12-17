@@ -18,9 +18,12 @@ export function billSheetHtml(jobNumber, sheet, { test = false, orderFile = '' }
     return `<tr><td ${td}>${esc(l.desc)}${flag}</td><td ${tdr}>${fmt(l.qty)}</td><td ${tdr}>${unit}</td><td ${tdr}>${amt}</td></tr>`;
   }).join('');
 
-  const check = sheet.missing
+  const formGap = sheet.source === 'final' && sheet.formTotal && Math.abs(sheet.formTotal - sheet.subtotal) > 0.5
+    ? ` <strong>Note:</strong> the order form shows $${fmt(sheet.formTotal)} ex GST, which differs from these lines by $${fmt(Math.abs(sheet.formTotal - sheet.subtotal))}.`
+    : '';
+  const check = (sheet.missing
     ? `<strong>${sheet.missing} line${sheet.missing > 1 ? 's' : ''} still need a price.</strong> The totals below leave ${sheet.missing > 1 ? 'them' : 'it'} out, so use Canbrax's invoice total for those lines and flag it to David.`
-    : `Canbrax's invoice total should be <strong>$${fmt(sheet.total)}</strong> incl. GST. If it differs, don't enter it. Flag it to David so the price can be queried.`;
+    : `Canbrax's invoice total should be <strong>$${fmt(sheet.total)}</strong> incl. GST. If it differs, don't enter it. Flag it to David so the price can be queried.`) + formGap;
 
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#1d2939;max-width:760px">
 ${test ? '<p style="background:#fef0c7;padding:8px 10px;border-radius:6px"><strong>TEST ONLY.</strong> This is how the Bill Sheet email to accounts will look.</p>' : ''}
@@ -42,7 +45,9 @@ ${rows}
 <tr><td colspan="3" ${tdr}><strong>Total incl. GST</strong></td><td ${tdr}><strong>${fmt(sheet.total)}</strong></td></tr>
 </table>
 <p style="background:#f2f4f7;border:1px solid #1f3a5f;padding:10px;border-radius:6px;margin-top:14px"><strong>Check before approving:</strong> ${check}</p>
-<p style="color:#667085;font-size:12px">Prices from the Canbrax price book effective 3 Aug 2026${orderFile ? `, sizes from ${esc(orderFile)} as attached in ServiceM8` : ''}. If the order form was edited before it went to Canbrax, the total may differ. Sent by Serene Board.</p>
+<p style="color:#667085;font-size:12px">${sheet.source === 'final'
+  ? `Rooms, sizes and Canbrax prices taken from the final order form ${esc(orderFile)} in OneDrive (Serene Security/Orders).`
+  : `The final order form was not found in OneDrive, so this was priced from the Canbrax price book (3 Aug 2026) using ${esc(orderFile || 'the ServiceM8 order form')}. Check it against the order form that was sent.`} Sent by Serene Board.</p>
 </div>`;
 }
 

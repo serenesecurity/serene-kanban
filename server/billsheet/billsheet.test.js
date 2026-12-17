@@ -4,9 +4,10 @@ import { zipSync, strToU8 } from 'fflate';
 import { readCanbraxOrder, priceCanbraxOrder, cleanRoom } from './orderform.js';
 import { lookup, PRICE_BOOK } from './prices.js';
 import { billSheetHtml } from './email.js';
+import { readFinalOrderForm } from './finalform.js';
 
 // Build a tiny xlsx with an "Order Entry" sheet, cells given as { 'K20': 2075, ... }
-function makeXlsx(cells) {
+function makeXlsx(cells, sheetName = 'Order Entry') {
   const col = (ref) => ref.match(/[A-Z]+/)[0];
   const row = (ref) => Number(ref.match(/\d+/)[0]);
   const byRow = {};
@@ -14,7 +15,7 @@ function makeXlsx(cells) {
   const rows = Object.keys(byRow).sort((a, b) => a - b).map((r) => `<row r="${r}">${byRow[r].map(([ref, v]) =>
     typeof v === 'number' ? `<c r="${ref}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`).join('')}</row>`).join('');
   return Buffer.from(zipSync({
-    'xl/workbook.xml': strToU8('<workbook><sheets><sheet name="Order Entry" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    'xl/workbook.xml': strToU8(`<workbook><sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets></workbook>`),
     'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${rows}</sheetData></worksheet>`),
   }));
@@ -111,4 +112,26 @@ test('room names cut off by the order form are tidied', () => {
   assert.equal(cleanRoom('Laundry'), 'Laundry');
   assert.equal(cleanRoom('Bed 1'), 'Bed 1');
   assert.equal(cleanRoom('Bedrooms'), 'Bedrooms');
+});
+
+test('final order form: rooms, sizes and Canbrax prices come off the Order Form sheet (job 2281 / 2239)', () => {
+  const buf = makeXlsx({
+    N2: 'Total (ex-GST):', U2: 1402.64 + 736,
+    A7: 'Front', H7: 1, J7: 'Secureview', A8: 'Hinged', A9: 'Jasper', A10: 'Triple', D10: 'RHS', F10: 1260, I10: 'Lockwood 8654', A11: 'NO Cylinder',
+    G14: 1019, B17: 2339, G17: 1018, G19: 1019,
+    Q7: 'Laundry', X7: 1, Z7: 'Secureview', Q8: 'Sliding', Q9: 'Dune', Q10: 'Triple', T10: 'LHS', V10: 1432, Y10: 'Lockwood 8653', Q11: 'NO Cylinder',
+    W14: 728, R17: 2306, W17: 728, W19: 728,
+    A47: 741.16, Q47: 661.48, A48: 'G', Q48: 'G',
+    A132: 'Room', AT132: 'Price',
+    A133: 'Bedroom', E133: 'Secureview', L133: '11 mm', N133: 'Primrose', S133: 1470, V133: 1007, AT133: 736, A134: 'Qty', C134: 2,
+  }, 'Order Form');
+  const s = readFinalOrderForm(buf, '2281');
+  assert.deepEqual(s.lines.map((l) => [l.desc, l.qty, l.unit]), [
+    ['Door 1 - Front Hinged Jasper 2339x1019 Triple Lock RHS 1260 Lockwood 8654 No Cylinder', 1, 741.16],
+    ['Door 2 - Laundry Sliding Dune 2306x728 Triple Lock LHS 1432 Lockwood 8653 No Cylinder', 1, 661.48],
+    ['Window 1 - Bedroom Secureview 11mm Primrose 1470x1007', 2, 368],
+  ]);
+  assert.equal(s.subtotal, 2138.64);
+  assert.equal(s.formTotal, 2138.64);
+  assert.equal(s.source, 'final');
 });

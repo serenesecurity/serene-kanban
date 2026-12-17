@@ -11,6 +11,8 @@ import { join } from 'path';
 import { isCanbraxJob } from '../canbrax.js';
 import { readCanbraxOrder, priceCanbraxOrder } from './orderform.js';
 import { billSheetHtml, billSheetSubject, sendEmail } from './email.js';
+import { readFinalOrderForm } from './finalform.js';
+import { oneDriveConfigured, fetchOrderForm } from './onedrive.js';
 
 const TEST_DOMAIN = /@serenesecurity\.com\.au$/i;
 
@@ -43,16 +45,45 @@ export function createBillSheets({ dataDir, sm8 }) {
     return null;
   }
 
-  async function build(jobNumber, jobUuid) {
-    const found = await findOrderForm(jobUuid, jobNumber);
-    if (!found) throw new Error(`no Canbrax order form (OrderSS${jobNumber}.xlsx with an Order Entry sheet) on job ${jobNumber}`);
-    return { sheet: priceCanbraxOrder(found.order, jobNumber), orderFile: found.name };
+  // The final order form (as emailed to Canbrax) from OneDrive: OrderSS[job].xlsx, plus -1, -2... if split
+  async function buildFromOneDrive(jobNumber) {
+    const names = [`OrderSS${jobNumber}.xlsx`, ...[1, 2, 3].map((n) => `OrderSS${jobNumber}-${n}.xlsx`)];
+    const sheets = [];
+    for (const name of names) {
+      const buf = await fetchOrderForm(name);
+      if (!buf) continue;
+      const sheet = readFinalOrderForm(buf, jobNumber);
+      if (sheet) sheets.push({ sheet, name });
+    }
+    if (!sheets.length) return null;
+    if (sheets.length === 1) return { sheet: sheets[0].sheet, orderFile: sheets[0].name };
+    const lines = sheets.flatMap((s) => s.sheet.lines);
+    const subtotal = Math.round(lines.reduce((t, l) => t + (l.unit ?? 0) * l.qty, 0) * 100) / 100;
+    const gst = Math.round(subtotal * 10) / 100;
+    return {
+      sheet: { ...sheets[0].sheet, lines, subtotal, gst, total: Math.round((subtotal + gst) * 100) / 100,
+        missing: lines.filter((l) => l.unit === null).length,
+        formTotal: sheets.reduce((t, s) => t + s.sheet.formTotal, 0) },
+      orderFile: sheets.map((s) => s.name).join(', '),
+    };
   }
 
-  async function send(jobNumber, jobUuid, to, test) {
+  // allowFallback: when the OneDrive copy can't be found, price the ServiceM8 copy instead
+  async function build(jobNumber, jobUuid, { allowFallback = true } = {}) {
+    if (oneDriveConfigured()) {
+      const final = await buildFromOneDrive(jobNumber);
+      if (final) return final;
+      if (!allowFallback) throw new Error(`OrderSS${jobNumber}.xlsx not found in OneDrive yet`);
+    }
+    const found = await findOrderForm(jobUuid, jobNumber);
+    if (!found) throw new Error(`no Canbrax order form for job ${jobNumber} in OneDrive or ServiceM8`);
+    return { sheet: { ...priceCanbraxOrder(found.order, jobNumber), source: 'servicem8' }, orderFile: found.name };
+  }
+
+  async function send(jobNumber, jobUuid, to, test, opts) {
     const c = cfg();
     if (!c.apiKey || !c.from) throw new Error('RESEND_API_KEY and BILL_SHEET_FROM need to be set in Railway');
-    const { sheet, orderFile } = await build(jobNumber, jobUuid);
+    const { sheet, orderFile } = await build(jobNumber, jobUuid, opts);
     await sendEmail({
       apiKey: c.apiKey, from: c.from, to,
       subject: billSheetSubject(jobNumber, { test }),
@@ -94,7 +125,7 @@ export function createBillSheets({ dataDir, sm8 }) {
         continue;
       }
       try {
-        const sheet = await send(jobNumber, uuid, c.to, false);
+        const sheet = await send(jobNumber, uuid, c.to, false, { allowFallback: (prev?.tries || 0) >= 2 });
         state.jobs[uuid] = { status: 'sent', jobNumber, ts, at: new Date().toISOString(), total: sheet.total };
         const missing = sheet.missing ? ` ${sheet.missing} line(s) still need a price.` : '';
         await sm8.addJobNote(uuid, `Bill Sheet emailed to ${c.to} (Canbrax, $${sheet.total.toFixed(2)} incl. GST).${missing}`).catch(() => {});
