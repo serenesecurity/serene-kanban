@@ -267,6 +267,63 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
     return item;
   }
 
+  // Edit the details on a card. Checks everything first, so a bad value changes nothing.
+  // Returns an error message for the user, or null when saved to the item.
+  function applyEdit(item, body) {
+    const next = {};
+
+    if ('name' in body) {
+      next.name = String(body.name || '').trim().slice(0, 120);
+      if (!next.name) return 'Enter a name';
+    }
+
+    if ('phones' in body) {
+      if (!Array.isArray(body.phones) || body.phones.length > 10) return 'Check the phone number';
+      next.phones = [];
+      for (const raw of body.phones) {
+        const p = String(raw || '').replace(INVISIBLE_RE, '').trim();
+        if (!p) continue;
+        const d = digits(p);
+        const australian = d.length === 8 || (d.length === 10 && d.startsWith('0')) || (d.length === 11 && d.startsWith('61'));
+        // formatPhone only knows standard Australian numbers, so keep these as typed
+        const asTyped = item.phones.includes(p) || /^1[38]00\d{6}$/.test(d)
+          || (p.startsWith('+') && !d.startsWith('61') && d.length >= 8 && d.length <= 15);
+        if (!/^[+\d\s()-]+$/.test(p) || !(australian || asTyped)) return `Check the number: ${p.slice(0, 40)}`;
+        const phone = asTyped ? p : formatPhone(p);
+        if (!next.phones.includes(phone)) next.phones.push(phone);
+      }
+      if (!next.phones.length && !item.email) return 'Enter a phone number';
+    }
+
+    if ('jobNumbers' in body) {
+      if (!Array.isArray(body.jobNumbers) || body.jobNumbers.length > 20) return 'Check the job number';
+      next.jobs = [];
+      for (const raw of body.jobNumbers) {
+        const n = String(raw || '').replace('#', '').trim().toUpperCase();
+        if (!n) continue;
+        const same = (id) => String(id).toUpperCase() === n;
+        const found = cache.getJobs().find((j) => same(j.generated_job_id));
+        // A job already on the card may have since left the board, so keep what we had
+        const job = found ? jobSummary(found) : item.jobs.find((j) => same(j.jobId));
+        if (!job) return `Job #${n.slice(0, 20)} is not on the board`;
+        if (!next.jobs.some((j) => j.uuid === job.uuid)) next.jobs.push(job);
+      }
+    }
+
+    // messageAt says which message was on screen, in case a newer one has since arrived
+    let msg = null;
+    if ('text' in body) {
+      msg = item.messages.find((m) => m.at === body.messageAt);
+      if (!msg) return 'This callback has changed. Refresh and try again';
+    }
+
+    Object.assign(item, next);
+    if (next.jobs?.length) item.known = true;
+    if (msg) msg.text = String(body.text || '').replace(INVISIBLE_RE, '').trim().slice(0, 1500);
+    item.updatedAt = new Date().toISOString();
+    return null;
+  }
+
   function openItems() {
     return data.items.filter((i) => !i.doneAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
@@ -332,9 +389,12 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
     app.patch('/api/callbacks/:id', (req, res) => {
       const item = data.items.find((i) => i.id === req.params.id);
       if (!item) return res.status(404).json({ error: 'Not found' });
+      if (['name', 'phones', 'jobNumbers', 'text'].some((k) => k in req.body)) {
+        const error = applyEdit(item, req.body);
+        if (error) return res.status(400).json({ error });
+      }
       if ('done' in req.body) item.doneAt = req.body.done ? new Date().toISOString() : null;
       if ('outcome' in req.body) item.outcome = String(req.body.outcome || '').trim().slice(0, 500);
-      if ('name' in req.body && String(req.body.name).trim()) item.name = String(req.body.name).trim();
       save();
       sse.broadcast('callback_updated', item);
       res.json(item);

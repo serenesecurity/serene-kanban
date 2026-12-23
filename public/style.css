@@ -922,8 +922,14 @@ input[type="date"].orders-form-input { color-scheme: dark; }
   font-size: 15px; font-weight: 700; cursor: pointer; text-decoration: none; font-family: inherit;
 }
 .cb-btn-call { background: #22c55e; color: #052e16; }
-.cb-btn-done { background: rgba(148,163,184,0.15); color: var(--text); flex: 0 0 auto; min-width: 90px; }
+.cb-btn-done, .cb-btn-edit { background: rgba(148,163,184,0.15); color: var(--text); flex: 0 0 auto; min-width: 90px; }
 @media (max-width: 700px) {
+  /* Keep the menu inside the screen, or the page and its pop-ups stretch past the edge */
+  #header { flex-wrap: wrap; }
+  .header-controls, .view-group { width: 100%; }
+  .view-btn { flex: 1; padding-left: 6px; padding-right: 6px; }
   #callbacks-view { padding: 10px; }
   .cb-name { font-size: 17px; }
+  .cb-btn-call { flex-basis: 100%; }
+  .cb-btn-done, .cb-btn-edit { flex: 1; }
 }

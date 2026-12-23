@@ -89,7 +89,7 @@
   <div id="callbacks-modal-backdrop" class="modal-backdrop" style="display:none" onclick="closeCallbackModal(event)">
     <div class="modal" onclick="event.stopPropagation()">
       <div class="modal-header">
-        <div><h2 style="font-size:16px;margin-top:0;">Add Callback</h2></div>
+        <div><h2 id="cb-modal-title" style="font-size:16px;margin-top:0;">Add Callback</h2></div>
         <button class="modal-close" onclick="closeCallbackModal()">&times;</button>
       </div>
       <div class="modal-body">
@@ -105,6 +105,10 @@
           <div class="orders-form-field">
             <label class="orders-form-label">What's it about</label>
             <textarea id="cb-note-input" class="orders-form-input" rows="3" placeholder="Paste the SMS or add a note. Job numbers like #412 get linked." style="resize:vertical;"></textarea>
+          </div>
+          <div class="orders-form-field" id="cb-jobs-field" style="display:none">
+            <label class="orders-form-label">Job numbers</label>
+            <input id="cb-jobs-input" type="text" class="orders-form-input" placeholder="e.g. 2356, 2264A" autocomplete="off">
           </div>
           <div class="orders-form-actions">
             <button class="orders-btn orders-btn-secondary" onclick="closeCallbackModal()">Cancel</button>

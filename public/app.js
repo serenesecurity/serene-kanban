@@ -2973,6 +2973,7 @@ function renderCallbacks() {
     if (!c.doneAt) {
       for (const p of c.phones) html += `<a class="cb-btn cb-btn-call" href="tel:${p.replace(/\s/g, '')}">📞 ${esc(p)}</a>`;
       if (!c.phones.length && c.email) html += `<a class="cb-btn cb-btn-call" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>`;
+      html += `<button class="cb-btn cb-btn-edit" onclick="editCallback('${c.id}')">Edit</button>`;
       html += `<button class="cb-btn cb-btn-done" onclick="markCallbackDone('${c.id}')">Done</button>`;
     } else {
       html += `<button class="orders-act-btn orders-act-unorder" onclick="reopenCallback('${c.id}')">Reopen</button>`;
@@ -2984,10 +2985,30 @@ function renderCallbacks() {
   body.innerHTML = html;
 }
 
-function showCallbackModal() {
-  document.getElementById('cb-name-input').value = '';
-  document.getElementById('cb-phone-input').value = '';
-  document.getElementById('cb-note-input').value = '';
+// The card being edited and the values the form opened with, or null when adding
+let editingCallback = null;
+
+function editCallback(id) {
+  const c = allCallbacks.find(x => x.id === id);
+  if (c) showCallbackModal(c);
+}
+
+function showCallbackModal(c = null) {
+  const last = c?.messages[c.messages.length - 1];
+  const form = {
+    name: c?.name || '',
+    phone: (c?.phones || []).join(', '),
+    note: last?.text || '',
+    jobs: (c?.jobs || []).map(j => j.jobId).join(', '),
+  };
+  editingCallback = c ? { id: c.id, messageAt: last?.at, ...form } : null;
+  document.getElementById('cb-name-input').value = form.name;
+  document.getElementById('cb-phone-input').value = form.phone;
+  document.getElementById('cb-note-input').value = form.note;
+  document.getElementById('cb-jobs-input').value = form.jobs;
+  document.getElementById('cb-jobs-field').style.display = c ? '' : 'none';
+  document.getElementById('cb-modal-title').textContent = c ? 'Edit Callback' : 'Add Callback';
+  document.getElementById('cb-save-btn').textContent = c ? 'Save' : 'Add Callback';
   document.getElementById('callbacks-modal-backdrop').style.display = 'flex';
   setTimeout(() => document.getElementById('cb-name-input').focus(), 50);
 }
@@ -3001,6 +3022,7 @@ async function submitCallback() {
   const name = document.getElementById('cb-name-input').value.trim();
   const phone = document.getElementById('cb-phone-input').value.trim();
   const note = document.getElementById('cb-note-input').value.trim();
+  if (editingCallback) return saveCallbackEdit({ name, phone, note });
   if (!name && !phone) { showToast('Enter a name or phone number', 'error'); return; }
   const btn = document.getElementById('cb-save-btn');
   btn.disabled = true;
@@ -3026,6 +3048,24 @@ async function submitCallback() {
   }
 }
 
+// Send only what was changed, so a card updated elsewhere is not overwritten
+async function saveCallbackEdit({ name, phone, note }) {
+  const was = editingCallback;
+  const jobs = document.getElementById('cb-jobs-input').value.trim();
+  const list = s => s.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+  const patch = {};
+  if (name !== was.name) patch.name = name;
+  if (phone !== was.phone) patch.phones = list(phone);
+  if (jobs !== was.jobs) patch.jobNumbers = jobs.split(/[\s,;]+/).filter(Boolean);
+  if (note !== was.note.trim()) { patch.text = note; patch.messageAt = was.messageAt; }
+  if (!Object.keys(patch).length) { closeCallbackModal(); return; }
+  const btn = document.getElementById('cb-save-btn');
+  btn.disabled = true;
+  const saved = await patchCallback(was.id, patch, 'Callback updated');
+  btn.disabled = false;
+  if (saved) closeCallbackModal();
+}
+
 async function patchCallback(id, patch, msg) {
   try {
     const res = await fetch(`/api/callbacks/${id}`, {
@@ -3033,15 +3073,21 @@ async function patchCallback(id, patch, msg) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) {
+      const { error } = await res.json().catch(() => ({}));
+      showToast(error || 'Failed to update', 'error');
+      return false;
+    }
     const item = await res.json();
     const idx = allCallbacks.findIndex(c => c.id === id);
     if (idx >= 0) allCallbacks[idx] = item;
     updateCallbackCount();
     renderCallbacks();
     showToast(msg);
+    return true;
   } catch {
     showToast('Failed to update', 'error');
+    return false;
   }
 }
 
