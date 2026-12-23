@@ -2913,7 +2913,7 @@ function waitLabel(iso) {
   return { text: `${Math.round(hrs / 24)}d`, cls: 'cb-wait-late' };
 }
 
-const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Call or SMS', manual: 'Added', proposal: 'Proposal not opened' };
+const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Call or SMS', proposal: 'Proposal not opened' };
 
 function linkify(html) {
   return html.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:#38bdf8;word-break:break-all;">$1</a>');
@@ -2952,7 +2952,9 @@ function renderCallbacks() {
     if (!c.doneAt) html += `<span class="cb-wait ${w.cls}">${w.text}</span>`;
     html += '</div>';
 
-    html += `<div class="cb-meta">${esc(CB_SOURCE[last.source] || '')}${c.messages.length > 1 ? ` · ${c.messages.length} messages` : ''}${last.subject ? ` · ${esc(last.subject)}` : ''}</div>`;
+    // Where it came from. Cards typed in on the board have no source worth showing
+    const meta = [CB_SOURCE[last.source], c.messages.length > 1 ? `${c.messages.length} messages` : '', last.subject].filter(Boolean);
+    if (meta.length) html += `<div class="cb-meta">${meta.map(esc).join(' · ')}</div>`;
     if (last.text) html += `<div class="cb-msg">${linkify(esc(last.text))}</div>`;
 
     if (c.jobs.length) {
