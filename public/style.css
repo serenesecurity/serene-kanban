@@ -908,6 +908,8 @@ input[type="date"].orders-form-input { color-scheme: dark; }
   font-size: 13px; color: var(--text); white-space: pre-wrap; max-height: 7.5em; overflow: hidden;
   background: rgba(15,23,42,0.5); border-radius: 8px; padding: 8px 10px;
 }
+.cb-msg { cursor: pointer; }
+.cb-msg.open { max-height: none; }
 .cb-jobs { display: flex; flex-direction: column; gap: 4px; }
 .cb-job {
   display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text);

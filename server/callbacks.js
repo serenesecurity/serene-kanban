@@ -37,17 +37,24 @@ const MARKER_LINE_RE = /^\s*-{2,}\s*(Forwarded message|Original Message)|^Begin 
 const OLDER_REPLY_RE = /^On .+wrote:\s*$|^_{5,}|^-{2,}\s*Original Message|^\*?From:\*?\s.+\n\s*\*?(?:Sent|Date|To):/im;
 const SIGN_OFF_RE = /^\s*(?:(?:kind|warm|best|many)\s+)?(?:regards|thanks|cheers)\b[\s,.!]*$|^\s*Sent from my |^\s*Get Outlook for /im;
 
+// First line of our own email signature, which Outlook puts above the forwarded email
+const OWN_SIGNATURE_RE = /^\s*David Diggins\s*$|^.*(?:Serene Security Pty Ltd|@serenesecurity\.com\.au|www\.serenesecurity\.com\.au)/im;
+const OWN_DOMAIN = '@serenesecurity.com.au';
+
 // Strip forwarding headers and quoted history so the card shows the client's words.
 export function cleanMessage(text = '') {
-  let t = String(text).replace(/\r/g, '');
+  // Outlook writes links as 0400 000 000<tel:+61400000000>, keep just the readable part
+  let t = String(text).replace(/\r/g, '').replace(/<(?:tel|mailto):[^>\n]*>/gi, '');
   let note = '';
   // iPhone quotes the whole forwarded email with "> "
   if (/^Begin forwarded message:/im.test(t)) t = t.replace(/^> ?/gm, '');
   const fwd = t.search(FORWARD_START_RE);
   if (fwd >= 0) {
     note = t.slice(0, fwd).trim();
-    const signOff = note.search(SIGN_OFF_RE); // drop David's own signature
-    if (signOff >= 0) note = note.slice(0, signOff).trim();
+    for (const re of [SIGN_OFF_RE, OWN_SIGNATURE_RE]) {
+      const at = note.search(re);
+      if (at >= 0) note = note.slice(0, at).trim();
+    }
     const lines = t.slice(fwd).split('\n');
     while (lines.length && (!lines[0].trim() || MARKER_LINE_RE.test(lines[0]) || HEADER_LINE_RE.test(lines[0]))) lines.shift();
     t = lines.join('\n');
@@ -85,6 +92,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
   try { data = JSON.parse(readFileSync(path, 'utf-8')); } catch {}
   const save = () => writeFileSync(path, JSON.stringify(data), 'utf-8');
   const own = new Set(ownEmails.map((e) => e.toLowerCase().trim()).filter(Boolean));
+  const isOwn = (email) => own.has(email) || email.endsWith(OWN_DOMAIN);
   const ownPhoneKeys = new Set(ownPhones.map(phoneKey).filter(Boolean));
 
   function jobSummary(j) {
@@ -189,13 +197,16 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
     let name = String(body.name || body.from_name || '').trim();
     let email = String(body.email || body.from_email || '').toLowerCase().trim();
     const fwd = parseForwarded(rawText);
-    if (fwd && (fwd.email || fwd.name) && !own.has(fwd.email)) {
+    if (fwd && (fwd.email || fwd.name) && !isOwn(fwd.email)) {
       if (fwd.email) email = fwd.email;
       if (fwd.name) name = fwd.name;
     }
-    if (own.has(email)) email = '';
-
     const message = cleanMessage(rawText);
+    if (isOwn(email)) {
+      // Sent by our own system (e.g. a Facebook lead alert), so the client is in the message
+      email = (message.match(new RegExp(EMAIL_RE, 'g')) || []).map((e) => e.toLowerCase()).find((e) => !isOwn(e)) || '';
+      name = String(body.name || '').trim();
+    }
     const phones = [...new Set([...(chosen.phones || []), ...[body.phone, ...findPhones(message)].filter(Boolean).map(formatPhone)])]
       .filter((p) => !ownPhoneKeys.has(phoneKey(p)));
 
@@ -210,6 +221,10 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
     }
     if (!name) name = m.contact?.name || m.company || '';
     if (!phones.length && m.contact?.phones?.length) phones.push(m.contact.phones[0]);
+
+    // The client's own number first, ahead of any others mentioned in the message
+    const theirs = new Set(m.contact?.keys || []);
+    phones.sort((a, b) => theirs.has(phoneKey(b)) - theirs.has(phoneKey(a)));
 
     const entry = { at: new Date().toISOString(), source, subject, text: message };
 

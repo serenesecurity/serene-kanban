@@ -2915,6 +2915,11 @@ function waitLabel(iso) {
 
 const CB_SOURCE = { email: 'Email', sms: 'SMS', call: 'Call or SMS', proposal: 'Proposal not opened' };
 
+// ServiceM8 opens jobs by their internal id, not the job number
+function sm8JobUrl(uuid) {
+  return `https://go.servicem8.com/openjob/${encodeURIComponent(uuid)}`;
+}
+
 function linkify(html) {
   return html.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:#38bdf8;word-break:break-all;">$1</a>');
 }
@@ -2955,12 +2960,12 @@ function renderCallbacks() {
     // Where it came from. Cards typed in on the board have no source worth showing
     const meta = [CB_SOURCE[last.source], c.messages.length > 1 ? `${c.messages.length} messages` : '', last.subject].filter(Boolean);
     if (meta.length) html += `<div class="cb-meta">${meta.map(esc).join(' · ')}</div>`;
-    if (last.text) html += `<div class="cb-msg">${linkify(esc(last.text))}</div>`;
+    if (last.text) html += `<div class="cb-msg" title="Tap to show all" onclick="if (!event.target.closest('a')) this.classList.toggle('open')">${linkify(esc(last.text))}</div>`;
 
     if (c.jobs.length) {
       html += '<div class="cb-jobs">';
       for (const j of c.jobs) {
-        html += `<a class="cb-job" href="https://go.servicem8.com/job/${encodeURIComponent(j.jobId)}" target="_blank" rel="noopener">`;
+        html += `<a class="cb-job" href="${sm8JobUrl(j.uuid)}" target="_blank" rel="noopener">`;
         html += `<span class="cb-job-id">#${esc(j.jobId)}</span> ${esc(j.address || '')}<span class="cb-job-status">${esc(j.queue || j.status)}</span></a>`;
       }
       html += '</div>';
@@ -3318,7 +3323,9 @@ function renderInventory(inOrdersTab) {
       for (const item of group.items) {
         html += '<div class="orders-item">';
         html += '<div class="orders-item-main">';
-        html += `<a href="https://go.servicem8.com/job/${item.jobId}" target="_blank" class="orders-job-link" style="font-size:.95rem;font-weight:600;">#${esc(item.jobId)}</a>`;
+        const uuid = item.jobUuid || allJobs.find(j => String(j.generated_job_id) === String(item.jobId))?.uuid;
+        const linkAttrs = uuid ? `a href="${sm8JobUrl(uuid)}" target="_blank" rel="noopener"` : 'span';
+        html += `<${linkAttrs} class="orders-job-link" style="font-size:.95rem;font-weight:600;">#${esc(item.jobId)}</${uuid ? 'a' : 'span'}>`;
         if (item.clientName) html += `<span class="inv-client-name">${esc(item.clientName)}</span>`;
         if (item.qty && item.qty > 1) html += `<span class="orders-item-qty">×${item.qty}</span>`;
         if (inventoryFilter === 'not-prepped' && item.colour) html += `<span class="orders-item-colour">${esc(item.colour)}</span>`;
