@@ -97,18 +97,21 @@
           <div class="orders-form-field">
             <label class="orders-form-label">Name</label>
             <input id="cb-name-input" type="text" class="orders-form-input" placeholder="e.g. Jane Smith" autocomplete="off">
+            <div class="cb-suggest" data-for="name"></div>
           </div>
           <div class="orders-form-field">
             <label class="orders-form-label">Phone</label>
             <input id="cb-phone-input" type="tel" class="orders-form-input" placeholder="04xx xxx xxx" autocomplete="off">
+            <div class="cb-suggest" data-for="phone"></div>
+          </div>
+          <div class="orders-form-field">
+            <label class="orders-form-label">Job number</label>
+            <input id="cb-jobs-input" type="text" class="orders-form-input" placeholder="e.g. 2356" autocomplete="off">
+            <div class="cb-suggest" data-for="job"></div>
           </div>
           <div class="orders-form-field">
             <label class="orders-form-label">What's it about</label>
             <textarea id="cb-note-input" class="orders-form-input" rows="3" placeholder="Paste the SMS or add a note. Job numbers like #412 get linked." style="resize:vertical;"></textarea>
-          </div>
-          <div class="orders-form-field" id="cb-jobs-field" style="display:none">
-            <label class="orders-form-label">Job numbers</label>
-            <input id="cb-jobs-input" type="text" class="orders-form-input" placeholder="e.g. 2356, 2264A" autocomplete="off">
           </div>
           <div class="orders-form-actions">
             <button class="orders-btn orders-btn-secondary" onclick="closeCallbackModal()">Cancel</button>

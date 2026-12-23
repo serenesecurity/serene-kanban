@@ -3006,15 +3006,116 @@ function showCallbackModal(c = null) {
   document.getElementById('cb-phone-input').value = form.phone;
   document.getElementById('cb-note-input').value = form.note;
   document.getElementById('cb-jobs-input').value = form.jobs;
-  document.getElementById('cb-jobs-field').style.display = c ? '' : 'none';
   document.getElementById('cb-modal-title').textContent = c ? 'Edit Callback' : 'Add Callback';
   document.getElementById('cb-save-btn').textContent = c ? 'Save' : 'Add Callback';
+  closeCbSuggest();
+  cbLookup('', ''); // get ServiceM8 contacts ready before typing starts
   document.getElementById('callbacks-modal-backdrop').style.display = 'flex';
   setTimeout(() => document.getElementById('cb-name-input').focus(), 50);
 }
 
+// Suggestions from ServiceM8 while typing a name, phone or job number
+const CB_FIELDS = { name: 'cb-name-input', phone: 'cb-phone-input', job: 'cb-jobs-input' };
+let cbSuggest = { items: [], field: '', active: -1, seq: 0, timer: null };
+
+async function cbLookup(field, q) {
+  const res = await fetch('/api/callbacks/lookup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ field, q }),
+  }).catch(() => null);
+  return res?.ok ? (await res.json()).items : [];
+}
+
+function closeCbSuggest() {
+  clearTimeout(cbSuggest.timer);
+  cbSuggest.seq++; // drop any answer still on its way
+  cbSuggest.items = [];
+  cbSuggest.active = -1;
+  document.querySelectorAll('.cb-suggest').forEach(el => { el.classList.remove('open'); el.innerHTML = ''; });
+}
+
+// Phone and job can hold several values, so look up the one being typed
+function cbLastPart(field, value) {
+  return (field === 'name' ? value : value.split(',').pop()).trim();
+}
+
+function onCbInput(field) {
+  closeCbSuggest();
+  const q = cbLastPart(field, document.getElementById(CB_FIELDS[field]).value);
+  if (q.length < 2) return;
+  const seq = cbSuggest.seq;
+  cbSuggest.timer = setTimeout(async () => {
+    const items = await cbLookup(field, q);
+    if (seq !== cbSuggest.seq || !items.length) return;
+    cbSuggest.items = items;
+    cbSuggest.field = field;
+    renderCbSuggest();
+  }, 150);
+}
+
+// 'Smith, Jane' and 'Jane Smith' are the same name
+const nameKey = s => (s || '').toLowerCase().split(/[\s,]+/).filter(Boolean).sort().join(' ');
+
+function renderCbSuggest() {
+  const el = document.querySelector(`.cb-suggest[data-for="${cbSuggest.field}"]`);
+  el.innerHTML = cbSuggest.items.map((p, i) => {
+    const sub = [
+      nameKey(p.company) !== nameKey(p.name) ? p.company : '',
+      p.job ? `#${p.job.jobId} ${p.job.address}`.trim() : '',
+      p.job?.status || '',
+    ].filter(Boolean).join(' · ');
+    return `<button type="button" class="cb-suggest-item${i === cbSuggest.active ? ' active' : ''}" onmousedown="event.preventDefault()" onclick="pickCbSuggest(${i})">`
+      + `<span class="cb-suggest-phone">${esc(p.phone)}</span><span class="cb-suggest-name">${esc(p.name || 'No name')}</span>`
+      + (sub ? `<span class="cb-suggest-sub">${esc(sub)}</span>` : '') + '</button>';
+  }).join('');
+  el.classList.add('open');
+}
+
+function pickCbSuggest(i) {
+  const p = cbSuggest.items[i];
+  if (!p) return;
+  const picked = cbSuggest.field;
+  const values = { name: p.name, phone: p.phone, job: p.job?.jobId || '' };
+  for (const [field, id] of Object.entries(CB_FIELDS)) {
+    const input = document.getElementById(id);
+    if (field === picked) {
+      const before = field === 'name' ? [] : input.value.split(',').slice(0, -1).map(x => x.trim()).filter(Boolean);
+      if (values[field]) input.value = [...before, values[field]].join(', ');
+    } else if (!editingCallback || !input.value.trim()) {
+      // When editing, only fill the blanks so details already on the card are kept
+      input.value = values[field];
+    }
+  }
+  closeCbSuggest();
+}
+
+function onCbKey(e) {
+  const n = cbSuggest.items.length;
+  if (!n) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    cbSuggest.active = (cbSuggest.active + (e.key === 'ArrowDown' ? 1 : cbSuggest.active < 0 ? 0 : -1) + n) % n;
+    renderCbSuggest();
+  } else if (e.key === 'Enter' && cbSuggest.active >= 0) {
+    e.preventDefault();
+    pickCbSuggest(cbSuggest.active);
+  } else if (e.key === 'Escape') {
+    e.stopPropagation();
+    closeCbSuggest();
+  }
+}
+
+for (const [field, id] of Object.entries(CB_FIELDS)) {
+  const input = document.getElementById(id);
+  input.addEventListener('input', () => onCbInput(field));
+  input.addEventListener('keydown', onCbKey);
+  input.addEventListener('blur', closeCbSuggest);
+}
+
 function closeCallbackModal(e) {
   if (e && e.target !== document.getElementById('callbacks-modal-backdrop')) return;
+  closeCbSuggest();
   document.getElementById('callbacks-modal-backdrop').style.display = 'none';
 }
 
@@ -3022,17 +3123,22 @@ async function submitCallback() {
   const name = document.getElementById('cb-name-input').value.trim();
   const phone = document.getElementById('cb-phone-input').value.trim();
   const note = document.getElementById('cb-note-input').value.trim();
-  if (editingCallback) return saveCallbackEdit({ name, phone, note });
-  if (!name && !phone) { showToast('Enter a name or phone number', 'error'); return; }
+  const jobs = document.getElementById('cb-jobs-input').value.trim();
+  if (editingCallback) return saveCallbackEdit({ name, phone, note, jobs });
+  if (!name && !phone && !jobs) { showToast('Enter a name, phone or job number', 'error'); return; }
   const btn = document.getElementById('cb-save-btn');
   btn.disabled = true;
   try {
     const res = await fetch('/api/callbacks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, phone, note }),
+      body: JSON.stringify({ name, phones: splitPhones(phone), note, jobNumbers: splitJobs(jobs) }),
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) {
+      const { error } = await res.json().catch(() => ({}));
+      showToast(error || 'Failed to add callback', 'error');
+      return;
+    }
     const item = await res.json();
     const idx = allCallbacks.findIndex(c => c.id === item.id);
     if (idx >= 0) allCallbacks[idx] = item; else allCallbacks.push(item);
@@ -3048,15 +3154,16 @@ async function submitCallback() {
   }
 }
 
+const splitPhones = s => s.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+const splitJobs = s => s.split(/[\s,;]+/).filter(Boolean);
+
 // Send only what was changed, so a card updated elsewhere is not overwritten
-async function saveCallbackEdit({ name, phone, note }) {
+async function saveCallbackEdit({ name, phone, note, jobs }) {
   const was = editingCallback;
-  const jobs = document.getElementById('cb-jobs-input').value.trim();
-  const list = s => s.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
   const patch = {};
   if (name !== was.name) patch.name = name;
-  if (phone !== was.phone) patch.phones = list(phone);
-  if (jobs !== was.jobs) patch.jobNumbers = jobs.split(/[\s,;]+/).filter(Boolean);
+  if (phone !== was.phone) patch.phones = splitPhones(phone);
+  if (jobs !== was.jobs) patch.jobNumbers = splitJobs(jobs);
   if (note !== was.note.trim()) { patch.text = note; patch.messageAt = was.messageAt; }
   if (!Object.keys(patch).length) { closeCallbackModal(); return; }
   const btn = document.getElementById('cb-save-btn');

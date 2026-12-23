@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
+import { cleanPhone, digits, formatPhone, phoneKey } from './phone.js';
 
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 // Australian numbers: 04xx xxx xxx, +61 4xx xxx xxx, (07) xxxx xxxx, 07 xxxx xxxx
@@ -15,27 +16,6 @@ const PHONE_RE = /(?:\+?61[\s-]?(?:\(0\)\s?)?|\(0|0)[2-478]\)?(?:[\s-]?\d){8}/g;
 // Invisible characters the iPhone adds around copied numbers
 const INVISIBLE_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
 const JOB_RE = /(?:job\s*(?:no\.?|number|#)?\s*|#)(\d{2,6}[A-Za-z]?)\b/gi;
-
-export function digits(s) {
-  return String(s || '').replace(/\D/g, '');
-}
-
-// Last 9 digits identify an Australian number regardless of 0 / +61 prefix.
-// 8 digit numbers are Brisbane landlines saved without the 07 area code.
-export function phoneKey(s) {
-  const d = digits(s);
-  if (d.length === 8) return '7' + d;
-  return d.length >= 9 ? d.slice(-9) : '';
-}
-
-export function formatPhone(s) {
-  const k = phoneKey(s);
-  if (!k) return String(s || '').trim();
-  const local = '0' + k;
-  return local.startsWith('04')
-    ? `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`
-    : `${local.slice(0, 2)} ${local.slice(2, 6)} ${local.slice(6)}`;
-}
 
 // Pull the original sender out of a forwarded email body.
 // Looks for the first "From:" header line inside the text.
@@ -87,43 +67,13 @@ function brisbaneNow() {
   return new Date().toLocaleString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
-export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownPhones = [] }) {
+export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = [], ownPhones = [] }) {
   const path = join(dataDir, 'callbacks.json');
   let data = { items: [] };
   try { data = JSON.parse(readFileSync(path, 'utf-8')); } catch {}
   const save = () => writeFileSync(path, JSON.stringify(data), 'utf-8');
   const own = new Set(ownEmails.map((e) => e.toLowerCase().trim()).filter(Boolean));
   const ownPhoneKeys = new Set(ownPhones.map(phoneKey).filter(Boolean));
-
-  // ServiceM8 contacts, refreshed at most every 10 minutes
-  let contacts = { at: 0, list: [] };
-  async function getContacts() {
-    if (Date.now() - contacts.at < 10 * 60 * 1000 && contacts.list.length) return contacts.list;
-    const [people, companies] = await Promise.all([
-      sm8.fetchAllContacts().catch(() => []),
-      sm8.fetchAllCompanies().catch(() => []),
-    ]);
-    const names = new Map(companies.map((c) => [c.uuid, c.name || '']));
-    const list = [];
-    for (const p of people) {
-      if (String(p.active) === '0' || !p.company_uuid) continue;
-      list.push({
-        company_uuid: p.company_uuid,
-        company: names.get(p.company_uuid) || '',
-        name: [p.first, p.last].filter(Boolean).join(' ').trim(),
-        email: String(p.email || '').toLowerCase().trim(),
-        phones: [p.mobile, p.phone].map(phoneKey).filter(Boolean),
-      });
-    }
-    for (const c of companies) {
-      if (String(c.active) === '0') continue;
-      const email = String(c.email || '').toLowerCase().trim();
-      const phones = [c.mobile, c.phone].map(phoneKey).filter(Boolean);
-      if (email || phones.length) list.push({ company_uuid: c.uuid, company: c.name || '', name: '', email, phones });
-    }
-    contacts = { at: Date.now(), list };
-    return list;
-  }
 
   function jobSummary(j) {
     return {
@@ -135,15 +85,45 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
     };
   }
 
+  // Check phone numbers typed on the board. Numbers already on the card are always fine.
+  function parsePhones(list, current = []) {
+    if (!Array.isArray(list) || list.length > 10) return { error: 'Check the phone number' };
+    const phones = [];
+    for (const raw of list) {
+      const p = String(raw || '').replace(INVISIBLE_RE, '').trim();
+      if (!p) continue;
+      const phone = current.includes(p) ? p : cleanPhone(p);
+      if (!phone) return { error: `Check the number: ${p.slice(0, 40)}` };
+      if (!phones.includes(phone)) phones.push(phone);
+    }
+    return { phones };
+  }
+
+  // Turn typed job numbers into the job details shown on the card
+  function parseJobs(list, current = []) {
+    if (!Array.isArray(list) || list.length > 20) return { error: 'Check the job number' };
+    const jobs = [];
+    for (const raw of list) {
+      const n = String(raw || '').replace('#', '').trim().toUpperCase();
+      if (!n) continue;
+      const same = (id) => String(id).toUpperCase() === n;
+      const found = cache.getJobs().find((j) => same(j.generated_job_id)) || people.findJob(n);
+      const job = found ? jobSummary(found) : current.find((j) => same(j.jobId));
+      if (!job) return { error: `Job #${n.slice(0, 20)} was not found` };
+      if (!jobs.some((j) => j.uuid === job.uuid)) jobs.push(job);
+    }
+    return { jobs };
+  }
+
   async function match({ email, phones, text }) {
     const jobs = cache.getJobs().filter((j) => j.generated_job_id && j.generated_job_id !== 'SAMPLE');
     let contact = null;
     try {
-      const list = await getContacts();
+      const list = await people.list();
       const keys = phones.map(phoneKey).filter(Boolean);
       contact =
         (email && list.find((c) => c.email && c.email === email)) ||
-        list.find((c) => c.phones.some((p) => keys.includes(p))) ||
+        list.find((c) => c.keys.some((k) => keys.includes(k))) ||
         null;
     } catch (err) {
       console.error('Callback contact lookup failed:', err.message);
@@ -160,6 +140,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
       contact,
       company: contact?.company || byNumber[0]?.company_name || '',
       jobs: ordered.slice(0, 8).map(jobSummary),
+      mentioned: byNumber.map(jobSummary),
       pinnedJob: byNumber.length === 1 ? byNumber[0] : clientJobs.length === 1 ? clientJobs[0] : null,
     };
   }
@@ -173,7 +154,8 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
     }
   }
 
-  async function intake(body) {
+  // chosen: phones and jobs already checked by the board's own form
+  async function intake(body, chosen = {}) {
     let source = ['email', 'sms', 'call', 'manual', 'proposal'].includes(body.source) ? body.source : 'email';
     // A key (e.g. proposal:<job uuid>) means "only ever one card for this".
     const key = String(body.key || '').trim();
@@ -202,17 +184,25 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
     if (own.has(email)) email = '';
 
     const message = cleanMessage(rawText);
-    const phones = [...new Set([body.phone, ...findPhones(message)].filter(Boolean).map(formatPhone))]
+    const phones = [...new Set([...(chosen.phones || []), ...[body.phone, ...findPhones(message)].filter(Boolean).map(formatPhone)])]
       .filter((p) => !ownPhoneKeys.has(phoneKey(p)));
 
     const m = await match({ email, phones, text: `${subject}\n${message}` });
+    // Jobs picked on the form are the ones the call is about, so show only
+    // those, plus any the note mentions
+    if (chosen.jobs?.length) {
+      m.jobs = [...chosen.jobs, ...m.mentioned.filter((j) => !chosen.jobs.some((c) => c.uuid === j.uuid))];
+      m.pinnedJob = chosen.jobs.length === 1 ? chosen.jobs[0] : null;
+      const job = people.findJob(chosen.jobs[0].jobId);
+      if (!m.contact && job && !name && !phones.length) m.contact = people.personForJob(job);
+    }
     if (!name) name = m.contact?.name || m.company || '';
-    if (!phones.length && m.contact?.phones?.length) phones.push(formatPhone(m.contact.phones[0]));
+    if (!phones.length && m.contact?.phones?.length) phones.push(m.contact.phones[0]);
 
     const entry = { at: new Date().toISOString(), source, subject, text: message };
 
     // Same person already waiting? Add to their card instead of a new one.
-    const keyPhones = phones.map(phoneKey);
+    const keyPhones = phones.map(phoneKey).filter(Boolean);
     const existing = data.items.find((i) => !i.doneAt && (
       (email && i.email === email) ||
       (keyPhones.length && i.phones.some((p) => keyPhones.includes(phoneKey(p))))
@@ -222,6 +212,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
       existing.updatedAt = entry.at;
       for (const p of phones) if (!existing.phones.some((x) => phoneKey(x) === phoneKey(p))) existing.phones.push(p);
       if (!existing.jobs.length && m.jobs.length) existing.jobs = m.jobs;
+      else for (const j of chosen.jobs || []) if (!existing.jobs.some((x) => x.uuid === j.uuid)) existing.jobs.push(j);
       if (key) existing.keys = [...(existing.keys || []), key];
       save();
       sse.broadcast('callback_updated', existing);
@@ -278,36 +269,17 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
     }
 
     if ('phones' in body) {
-      if (!Array.isArray(body.phones) || body.phones.length > 10) return 'Check the phone number';
-      next.phones = [];
-      for (const raw of body.phones) {
-        const p = String(raw || '').replace(INVISIBLE_RE, '').trim();
-        if (!p) continue;
-        const d = digits(p);
-        const australian = d.length === 8 || (d.length === 10 && d.startsWith('0')) || (d.length === 11 && d.startsWith('61'));
-        // formatPhone only knows standard Australian numbers, so keep these as typed
-        const asTyped = item.phones.includes(p) || /^1[38]00\d{6}$/.test(d)
-          || (p.startsWith('+') && !d.startsWith('61') && d.length >= 8 && d.length <= 15);
-        if (!/^[+\d\s()-]+$/.test(p) || !(australian || asTyped)) return `Check the number: ${p.slice(0, 40)}`;
-        const phone = asTyped ? p : formatPhone(p);
-        if (!next.phones.includes(phone)) next.phones.push(phone);
-      }
+      const { phones, error } = parsePhones(body.phones, item.phones);
+      if (error) return error;
+      next.phones = phones;
       if (!next.phones.length && !item.email) return 'Enter a phone number';
     }
 
     if ('jobNumbers' in body) {
-      if (!Array.isArray(body.jobNumbers) || body.jobNumbers.length > 20) return 'Check the job number';
-      next.jobs = [];
-      for (const raw of body.jobNumbers) {
-        const n = String(raw || '').replace('#', '').trim().toUpperCase();
-        if (!n) continue;
-        const same = (id) => String(id).toUpperCase() === n;
-        const found = cache.getJobs().find((j) => same(j.generated_job_id));
-        // A job already on the card may have since left the board, so keep what we had
-        const job = found ? jobSummary(found) : item.jobs.find((j) => same(j.jobId));
-        if (!job) return `Job #${n.slice(0, 20)} is not on the board`;
-        if (!next.jobs.some((j) => j.uuid === job.uuid)) next.jobs.push(job);
-      }
+      // A job already on the card may since have been deleted, so keep what we had
+      const { jobs, error } = parseJobs(body.jobNumbers, item.jobs);
+      if (error) return error;
+      next.jobs = jobs;
     }
 
     // messageAt says which message was on screen, in case a newer one has since arrived
@@ -373,12 +345,29 @@ export function createCallbacks({ dataDir, sm8, cache, sse, ownEmails = [], ownP
       res.json({ ok: true, resolved: Boolean(item) });
     });
 
+    // Suggestions while typing on the form. POST keeps names and numbers out of request logs.
+    app.post('/api/callbacks/lookup', async (req, res) => {
+      const { field, q } = req.body || {};
+      try {
+        res.json({ items: await people.search(String(field || ''), q) });
+      } catch (err) {
+        console.error('Callback lookup failed:', err.message);
+        res.status(500).json({ error: 'Lookup failed' });
+      }
+    });
+
     // Manual add from the board
     app.post('/api/callbacks', async (req, res) => {
-      const { name, phone, note } = req.body || {};
-      if (!name && !phone) return res.status(400).json({ error: 'name or phone required' });
+      const { name, phone, note, jobNumbers } = req.body || {};
+      const { phones, error: phoneError } = parsePhones(req.body?.phones || (phone ? [phone] : []));
+      if (phoneError) return res.status(400).json({ error: phoneError });
+      const { jobs, error: jobError } = parseJobs(jobNumbers || []);
+      if (jobError) return res.status(400).json({ error: jobError });
+      if (!String(name || '').trim() && !phones.length && !jobs.length) {
+        return res.status(400).json({ error: 'Enter a name, phone or job number' });
+      }
       try {
-        const out = await intake({ source: req.body.source === 'call' ? 'call' : 'manual', name, phone, text: note || '' });
+        const out = await intake({ source: req.body.source === 'call' ? 'call' : 'manual', name, text: note || '' }, { phones, jobs });
         res.json(out.item);
       } catch (err) {
         console.error('Callback add failed:', err.message);

@@ -922,6 +922,17 @@ input[type="date"].orders-form-input { color-scheme: dark; }
   font-size: 15px; font-weight: 700; cursor: pointer; text-decoration: none; font-family: inherit;
 }
 .cb-btn-call { background: #22c55e; color: #052e16; }
+.cb-suggest { display: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--board-bg); }
+.cb-suggest.open { display: block; }
+.cb-suggest-item {
+  display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border);
+  background: none; color: var(--text); font-family: inherit; font-size: 14px; cursor: pointer;
+}
+.cb-suggest-item:last-child { border-bottom: 0; }
+.cb-suggest-item:hover, .cb-suggest-item.active { background: rgba(56,189,248,0.16); }
+.cb-suggest-name { font-weight: 700; }
+.cb-suggest-phone { float: right; margin-left: 8px; color: var(--text-dim); font-size: 13px; }
+.cb-suggest-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--text-dim); }
 .cb-btn-done, .cb-btn-edit { background: rgba(148,163,184,0.15); color: var(--text); flex: 0 0 auto; min-width: 90px; }
 @media (max-width: 700px) {
   /* Keep the menu inside the screen, or the page and its pop-ups stretch past the edge */

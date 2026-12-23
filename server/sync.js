@@ -14,13 +14,13 @@ const TABLES = [
 ];
 
 // 'YYYY-MM-DD HH:MM:SS' minus ms, same format (treated as naive time, no timezone shift)
-function shiftEditDate(editDate, ms) {
+export function shiftEditDate(editDate, ms) {
   const d = new Date(editDate.replace(' ', 'T') + 'Z');
   if (isNaN(d)) return null;
   return new Date(d.getTime() - ms).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-function maxEditDate(rows) {
+export function maxEditDate(rows) {
   let max = '';
   for (const r of rows) if (r.edit_date && r.edit_date > max) max = r.edit_date;
   return max;
@@ -160,5 +160,8 @@ export function createSyncManager(sm8, cache, sse, onRaw, onOrderForms) {
     }
   }
 
-  return { fullSync };
+  // Every job and client, including those not on the board
+  const getStore = () => ({ jobs: store.jobs || new Map(), companies: store.companies || new Map() });
+
+  return { fullSync, getStore };
 }

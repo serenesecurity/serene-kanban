@@ -25,6 +25,7 @@ import { readFileSync as readF, writeFileSync as writeF } from 'fs';
 import { createAuth } from './auth.js';
 import { createReport } from './report.js';
 import { createCallbacks } from './callbacks.js';
+import { createPeople } from './people.js';
 import { createBillSheets } from './billsheet/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -76,8 +77,9 @@ billSheets.routes(app);
 const sync = createSyncManager(sm8, cache, sse, report.setLive, billSheets.onSync);
 
 // --- Callbacks (clients waiting on a call back) ---
+const people = createPeople({ sm8, getStore: sync.getStore });
 const callbacks = createCallbacks({
-  dataDir, sm8, cache, sse,
+  dataDir, sm8, cache, sse, people,
   ownEmails: (process.env.OWN_EMAILS || '').split(','),
   ownPhones: (process.env.OWN_PHONES || '0493860687').split(','),
 });
