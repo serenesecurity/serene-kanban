@@ -29,21 +29,33 @@ export function parseForwarded(text = '') {
   return { name, email: email.toLowerCase() };
 }
 
+// Where the forwarded email begins: Gmail and iPhone add a marker line, Outlook puts a line of
+// underscores (or nothing) above the original From / Sent / To block.
+const FORWARD_START_RE = /^-{2,}\s*Forwarded message\s*-{2,}|^Begin forwarded message:|^-{2,}\s*Original Message|^(?:_{5,}\s*\n\s*)?\*?From:\*?\s.+\n\s*\*?(?:Sent|Date|To|Subject):/im;
+const HEADER_LINE_RE = /^\s*\*?(From|Sent|Date|To|Cc|Subject|Reply-To|Importance):\*?(\s|$)/i;
+const MARKER_LINE_RE = /^\s*-{2,}\s*(Forwarded message|Original Message)|^Begin forwarded message:|^\s*_{5,}\s*$/i;
+const OLDER_REPLY_RE = /^On .+wrote:\s*$|^_{5,}|^-{2,}\s*Original Message|^\*?From:\*?\s.+\n\s*\*?(?:Sent|Date|To):/im;
+const SIGN_OFF_RE = /^\s*(?:(?:kind|warm|best|many)\s+)?(?:regards|thanks|cheers)\b[\s,.!]*$|^\s*Sent from my |^\s*Get Outlook for /im;
+
 // Strip forwarding headers and quoted history so the card shows the client's words.
 export function cleanMessage(text = '') {
   let t = String(text).replace(/\r/g, '');
   let note = '';
-  const fwd = t.search(/^-{2,}\s*Forwarded message\s*-{2,}|^Begin forwarded message:|^-{2,}\s*Original Message/im);
-  if (fwd >= 0) { note = t.slice(0, fwd).trim(); t = t.slice(fwd); }
-  t = t
-    .split('\n')
-    .filter((l) => !/^\s*-{2,}\s*Forwarded message/i.test(l))
-    .filter((l) => !/^Begin forwarded message:/i.test(l))
-    .filter((l) => !/^\s*\*?(From|Sent|Date|To|Cc|Subject):\*?\s/i.test(l))
-    .join('\n');
+  // iPhone quotes the whole forwarded email with "> "
+  if (/^Begin forwarded message:/im.test(t)) t = t.replace(/^> ?/gm, '');
+  const fwd = t.search(FORWARD_START_RE);
+  if (fwd >= 0) {
+    note = t.slice(0, fwd).trim();
+    const signOff = note.search(SIGN_OFF_RE); // drop David's own signature
+    if (signOff >= 0) note = note.slice(0, signOff).trim();
+    const lines = t.slice(fwd).split('\n');
+    while (lines.length && (!lines[0].trim() || MARKER_LINE_RE.test(lines[0]) || HEADER_LINE_RE.test(lines[0]))) lines.shift();
+    t = lines.join('\n');
+  }
   // Cut at the start of older quoted replies
-  const cut = t.search(/^On .+wrote:\s*$|^_{5,}/im);
+  const cut = t.search(OLDER_REPLY_RE);
   if (cut > 0) t = t.slice(0, cut);
+  t = t.split('\n').filter((l) => !HEADER_LINE_RE.test(l)).join('\n');
   t = t.replace(/\n{3,}/g, '\n\n').trim();
   if (note) t = `[Your note] ${note}\n\n${t}`.trim();
   return t.slice(0, 1500);
