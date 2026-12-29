@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
+import { enquiryText, parseEnquiry } from './enquiry.js';
 import { cleanPhone, digits, formatPhone, phoneKey } from './phone.js';
 
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
@@ -40,6 +41,9 @@ const SIGN_OFF_RE = /^\s*(?:(?:kind|warm|best|many)\s+)?(?:regards|thanks|cheers
 // First line of our own email signature, which Outlook puts above the forwarded email
 const OWN_SIGNATURE_RE = /^\s*David Diggins\s*$|^.*(?:Serene Security Pty Ltd|@serenesecurity\.com\.au|www\.serenesecurity\.com\.au)/im;
 const OWN_DOMAIN = '@serenesecurity.com.au';
+// Our own names, which forwarded emails carry as the sender
+const OWN_NAME_RE = /^(?:serene security(?: pty ltd)?|david(?: diggins)?)$/i;
+const UNKNOWN_NAME_RE = /^Unknown (?:caller|sender)$/;
 
 // Strip forwarding headers and quoted history so the card shows the client's words.
 export function cleanMessage(text = '') {
@@ -91,6 +95,22 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
   let data = { items: [] };
   try { data = JSON.parse(readFileSync(path, 'utf-8')); } catch {}
   const save = () => writeFileSync(path, JSON.stringify(data), 'utf-8');
+  // Cards made before lead emails were understood: give them the client's name and request
+  function tidyEnquiries() {
+    let changed = false;
+    for (const i of data.items) {
+      if (i.doneAt) continue;
+      for (const msg of i.messages || []) {
+        const e = msg.source === 'email' && parseEnquiry(msg.text);
+        if (!e || !e.want) continue;
+        if (e.name && OWN_NAME_RE.test(i.name)) i.name = e.name;
+        msg.text = enquiryText(e, i.jobs?.length > 0);
+        changed = true;
+      }
+    }
+    if (changed) save();
+  }
+  try { tidyEnquiries(); } catch (err) { console.error('Callback tidy failed:', err.message); }
   const own = new Set(ownEmails.map((e) => e.toLowerCase().trim()).filter(Boolean));
   const isOwn = (email) => own.has(email) || email.endsWith(OWN_DOMAIN);
   const ownPhoneKeys = new Set(ownPhones.map(phoneKey).filter(Boolean));
@@ -198,8 +218,11 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
     let email = String(body.email || body.from_email || '').toLowerCase().trim();
     const fwd = parseForwarded(rawText);
     if (fwd && (fwd.email || fwd.name) && !isOwn(fwd.email)) {
+      // Some emails show only the client's address. Never leave the forwarder's name on their card.
+      const forwardedByUs = isOwn(email) || OWN_NAME_RE.test(name);
       if (fwd.email) email = fwd.email;
       if (fwd.name) name = fwd.name;
+      else if (forwardedByUs) name = String(body.name || '').trim();
     }
     const message = cleanMessage(rawText);
     if (isOwn(email)) {
@@ -207,6 +230,8 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
       email = (message.match(new RegExp(EMAIL_RE, 'g')) || []).map((e) => e.toLowerCase()).find((e) => !isOwn(e)) || '';
       name = String(body.name || '').trim();
     }
+    const enquiry = source === 'email' ? parseEnquiry(message) : null;
+    if (enquiry?.name) name = enquiry.name;
     const phones = [...new Set([...(chosen.phones || []), ...[body.phone, ...findPhones(message)].filter(Boolean).map(formatPhone)])]
       .filter((p) => !ownPhoneKeys.has(phoneKey(p)));
 
@@ -226,7 +251,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
     const theirs = new Set(m.contact?.keys || []);
     phones.sort((a, b) => theirs.has(phoneKey(b)) - theirs.has(phoneKey(a)));
 
-    const entry = { at: new Date().toISOString(), source, subject, text: message };
+    const entry = { at: new Date().toISOString(), source, subject, text: enquiry?.want ? enquiryText(enquiry, m.jobs.length > 0) : message };
 
     // Same person already waiting? Add to their card instead of a new one.
     const keyPhones = phones.map(phoneKey).filter(Boolean);
@@ -237,6 +262,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
     if (existing) {
       existing.messages.push(entry);
       existing.updatedAt = entry.at;
+      if (name && (OWN_NAME_RE.test(existing.name) || UNKNOWN_NAME_RE.test(existing.name))) existing.name = name;
       for (const p of phones) if (!existing.phones.some((x) => phoneKey(x) === phoneKey(p))) existing.phones.push(p);
       if (!existing.jobs.length && m.jobs.length) existing.jobs = m.jobs;
       else for (const j of chosen.jobs || []) if (!existing.jobs.some((x) => x.uuid === j.uuid)) existing.jobs.push(j);
@@ -248,7 +274,7 @@ export function createCallbacks({ dataDir, sm8, cache, sse, people, ownEmails = 
 
     const item = {
       id: randomUUID(),
-      name: name || (phones[0] ? 'Unknown caller' : 'Unknown sender'),
+      name: name || email || (phones[0] ? 'Unknown caller' : 'Unknown sender'),
       company: m.company,
       email,
       phones,

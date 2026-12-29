@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test server/billsheet/billsheet.test.js"
+    "test": "node --test server/billsheet/billsheet.test.js server/callbacks.test.js"
   },
   "dependencies": {
     "compression": "^1.7.4",
